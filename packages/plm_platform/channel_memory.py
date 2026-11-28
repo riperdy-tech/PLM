@@ -179,9 +179,9 @@ class VideoResults:
     average_view_duration_seconds: float | None = None
     average_percentage_viewed: float | None = None
     impressions: int | None = None
-    """From :func:`load_performance` (plan §1.2); ``None`` until that table exists."""
+    """From :func:`load_performance` (plan §1.2); ``None`` while no reach day is stored."""
     click_through_rate: float | None = None
-    """From :func:`load_performance` (plan §1.2); ``None`` until that table exists."""
+    """Impression-weighted CTR (0-1) from :func:`load_performance`; ``None`` when unknown."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -428,20 +428,81 @@ def _results(conn: Connection, video_ids: Sequence[str]) -> dict[str, VideoResul
 
 
 def load_performance(conn: Connection, video_ids: Sequence[str]) -> dict[str, dict[str, Any]]:
-    """Hook for plan §1.2: impressions and CTR per video id
-    (``{"impressions": int, "click_through_rate": float}``). Their table is being added
-    beside this module; until it is read here, nothing is known."""
-    del conn, video_ids
-    return {}
+    """Plan §1.2: impressions and CTR per video id over every stored reach day
+    (``analytics.video_reach_daily``, written by the daily channel report):
+    ``{"impressions": int, "click_through_rate": float | None}`` (impression-weighted;
+    ``None`` when no day reported a CTR). A video with no stored day is absent."""
+    ids = [v for v in dict.fromkeys(video_ids) if v]
+    if not ids or not _has(conn, "analytics", "video_reach_daily"):
+        return {}
+    found = _rows(conn,
+                  "select video_id, impressions, ctr_ratio from analytics.video_reach_daily "
+                  "where video_id in :ids", {"ids": ids}, expanding=("ids",))
+    out: dict[str, dict[str, Any]] = {}
+    for row in found:
+        entry = out.setdefault(str(row["video_id"]), {"impressions": 0, "_weighted": 0.0,
+                                                       "_with_ctr": 0})
+        impressions = int(row["impressions"] or 0)
+        entry["impressions"] += impressions
+        if row["ctr_ratio"] is not None:
+            entry["_weighted"] += float(row["ctr_ratio"]) * impressions
+            entry["_with_ctr"] += impressions
+    for entry in out.values():
+        with_ctr = entry.pop("_with_ctr")
+        weighted = entry.pop("_weighted")
+        entry["click_through_rate"] = weighted / with_ctr if with_ctr else None
+    return out
 
 
 def load_sound_fingerprints(conn: Connection,
                             rows: Sequence[VideoMemory]) -> dict[str, Mapping[str, Any]]:
-    """Hook for plan §1.3: a video's sound fingerprint (mean and spread of its songs'
-    features) by ``media_package_id``, from ``song_audio_features`` keyed by
-    :attr:`VideoMemory.song_sha256s`. Until that table is read here, nothing is known."""
-    del conn, rows
-    return {}
+    """Plan §1.3: a video's sound fingerprint by ``media_package_id``, from
+    ``media.song_audio_features`` keyed by :attr:`VideoMemory.song_sha256s` (the newest
+    extractor version of each song): ``{"extractor_version", "songs", "measured",
+    "mean": {feature: value or vector}, "spread": {scalar feature: std}}``. Only songs
+    with stored features count; a video with none is absent."""
+    wanted = {sha for row in rows for sha in (row.song_sha256s or ()) if sha}
+    if not wanted or not _has(conn, "media", "song_audio_features"):
+        return {}
+    found = _rows(conn,
+                  "select sha256, extractor_version, features_json "
+                  "from media.song_audio_features where sha256 in :shas",
+                  {"shas": sorted(wanted)}, expanding=("shas",))
+    newest: dict[str, tuple[str, Mapping[str, Any]]] = {}
+    for stored in found:
+        features = _loads(stored["features_json"])
+        version = str(stored["extractor_version"])
+        if isinstance(features, Mapping) and version >= newest.get(
+                str(stored["sha256"]), ("", {}))[0]:
+            newest[str(stored["sha256"])] = (version, features)
+    out: dict[str, Mapping[str, Any]] = {}
+    for video in rows:
+        songs = [newest[s] for s in (video.song_sha256s or ()) if s in newest]
+        if not video.media_package_id or not songs:
+            continue
+        out[video.media_package_id] = {
+            "extractor_version": max(v for v, _ in songs),
+            "songs": len(video.song_sha256s or ()), "measured": len(songs),
+            **_mean_and_spread([f for _, f in songs])}
+    return out
+
+
+def _mean_and_spread(songs: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Element-wise mean of every numeric feature (scalar or equal-length vector) the
+    songs share, and the standard deviation of the scalar ones."""
+    mean: dict[str, Any] = {}
+    spread: dict[str, float] = {}
+    for key in sorted(set.intersection(*(set(s) for s in songs))):
+        values = [s[key] for s in songs]
+        if all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in values):
+            avg = sum(float(v) for v in values) / len(values)
+            mean[key] = avg
+            spread[key] = (sum((float(v) - avg) ** 2 for v in values) / len(values)) ** 0.5
+        elif all(isinstance(v, list) and v and len(v) == len(values[0])
+                 and all(isinstance(x, (int, float)) for x in v) for v in values):
+            mean[key] = [sum(float(v[i]) for v in values) / len(values)
+                         for i in range(len(values[0]))]
+    return {"mean": mean, "spread": spread}
 
 
 def _uploaded(conn: Connection, brand_id: str | None) -> list[VideoMemory]:
