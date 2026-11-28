@@ -515,7 +515,8 @@ class Studio:
         return {"start_available": self.start is not None, "styles": self.style_choices(),
                 "lengths": LENGTH_CHOICES, "minutes_range": list(MINUTES_RANGE),
                 "song_counts": song_counts(),
-                "remakes": self.remakes(), "reflection": self.reflection()}
+                "remakes": self.remakes(), "reflection": self.reflection(),
+                "style_memory": self.windows.subgenre}
 
     # -- the director's brief and reflection (variety plan §2.1, §2.5) --------------------
 

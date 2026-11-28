@@ -968,7 +968,9 @@ REFLECTION_SYSTEM: Final = (
     "change, as short plain sentences, and back them with evidence: each evidence item "
     "names one video id from the list given, one metric and its value against the "
     "median. Do not invent numbers or videos; with little data, say so and keep the "
-    "advice modest. No artist names, no URLs. Answer only with the requested JSON.")
+    "advice modest. The note is at most 600 characters (two or three sentences); put "
+    "the detail in keep, change and evidence. No artist names, no URLs. Answer only "
+    "with the requested JSON.")
 
 REFLECTION_METRICS: Final = ("views", "impressions", "ctr", "average_percentage_viewed",
                              "average_view_duration", "verdict", "sound")
@@ -976,9 +978,9 @@ REFLECTION_METRICS: Final = ("views", "impressions", "ctr", "average_percentage_
 REFLECTION_SCHEMA: Final[dict[str, Any]] = {
     "type": "object",
     "properties": {
-        "note": {"type": "string"},
-        "keep": {"type": "array", "items": {"type": "string"}},
-        "change": {"type": "array", "items": {"type": "string"}},
+        "note": {"type": "string", "maxLength": 600},
+        "keep": {"type": "array", "items": {"type": "string", "maxLength": 240}},
+        "change": {"type": "array", "items": {"type": "string", "maxLength": 240}},
         "evidence": {"type": "array", "items": {
             "type": "object",
             "properties": {"video_id": {"type": "string"},
