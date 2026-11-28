@@ -45,6 +45,7 @@ from ..channel_memory import (
     DEFAULT_WINDOWS,
     MemoryWindows,
     VideoMemory,
+    attach_notes,
     hash_distance,
     image_dhash,
     load_channel_memory,
@@ -52,6 +53,7 @@ from ..channel_memory import (
 )
 from ..clock import Clock, SystemClock
 from ..dotenv import load_env_file
+from . import direction
 from .actions import ActionRefused, ExceptionActions
 from .director import (
     RECENT_VIDEOS,
@@ -60,7 +62,9 @@ from .director import (
     Brief,
     Director,
     art_job_open,
+    direction_of,
     director_from_env,
+    latest_reflection,
     recent_art,
     recorded_prompts,
     waiting_songs,
@@ -428,6 +432,9 @@ class Studio:
     """Channel memory of the Studio's brand (``None``: no thumbnail comparison)."""
     windows: MemoryWindows = DEFAULT_WINDOWS
     """Channel memory's windows (the settings)."""
+    performance: Callable[[Sequence[str]], Mapping[str, Any]] | None = None
+    """P9's per-video reach, retention and verdicts (``performance_by_video``) for the
+    director's brief and reflection (variety plan §2.1, §2.5); ``None``: not read."""
     _thumb_hashes: dict[str, int] = field(default_factory=dict)
     """Thumbnail difference hashes by checksum (a stored file never changes)."""
     _memory_cache: tuple[float, Sequence[VideoMemory]] | None = None
@@ -497,11 +504,98 @@ class Studio:
         }
 
     def start_options(self) -> dict[str, Any]:
-        """What the Start card needs, without the inbox scans of :meth:`overview`."""
+        """What the Start card needs, without the inbox scans of :meth:`overview`; the
+        list page's poll also starts the day's reflection (variety plan §2.5)."""
+        self._reflect_daily()
         return {"start_available": self.start is not None, "styles": self.style_choices(),
                 "lengths": LENGTH_CHOICES, "minutes_range": list(MINUTES_RANGE),
                 "song_counts": song_counts(),
-                "remakes": self.remakes()}
+                "remakes": self.remakes(), "reflection": self.reflection()}
+
+    # -- the director's brief and reflection (variety plan §2.1, §2.5) --------------------
+
+    def reflection(self) -> dict[str, Any] | None:
+        """The latest daily reflection for the Studio home (``None``: none yet)."""
+        if self.director is None:
+            return None
+        found = latest_reflection(self.director.reflections_path)
+        return None if found is None else {k: found.get(k) for k in (
+            "date", "note", "keep", "change", "evidence", "model")}
+
+    def _performance(self, rows: Sequence[VideoMemory]) -> Mapping[str, Any]:
+        ids = [r.youtube_video_id for r in rows if r.youtube_video_id]
+        if self.performance is None or not ids:
+            return {}
+        try:
+            return self.performance(ids)
+        except Exception:  # noqa: BLE001 - the brief works without the verdicts
+            return {}
+
+    def _memory_rows(self) -> Sequence[VideoMemory]:
+        rows = self._recent_videos()
+        try:
+            return attach_notes(rows, self.notes())
+        except (OSError, ValueError):
+            return rows
+
+    def _reflect_daily(self) -> None:
+        if self.director is None or self.memory is None:
+            return
+        self.director.reflect_daily(self._reflection_context)
+
+    def _reflection_context(self) -> dict[str, Any] | None:
+        """What the day's reflection reads (in the background)."""
+        rows = self._memory_rows()
+        briefs = self.director.run_briefs() if self.director else {}
+        return direction.reflection_context(rows, self._performance(rows), self.windows,
+                                            briefs=briefs, labels=STYLE_LABELS)
+
+    def _brief_context(self, found: Mapping[str, Any]) -> dict[str, Any]:
+        """What Claude reads for the brief (channel memory, verdicts, notes, the latest
+        reflection, P3's lists), in the background."""
+        rows = self._memory_rows()
+        available = [str(s) for s in found.get("available") or []]
+        context = self._suggestion_context(found)
+        if rows:
+            context["videos"] = direction.video_rows(rows, self._performance(rows),
+                                                     labels=STYLE_LABELS)
+            context["channel_median"] = direction.channel_median(rows)
+        context["bounds"] = direction.brief_bounds(rows, self.windows, available)
+        reflection = self.reflection()
+        if reflection:
+            context["latest_reflection"] = {k: reflection.get(k)
+                                            for k in ("date", "note", "keep", "change")}
+        notes = self._owner_notes()
+        if notes:
+            context["owner_notes"] = notes
+        return context
+
+    def _owner_notes(self) -> list[dict[str, Any]]:
+        try:
+            return direction.owner_notes(self.notes())
+        except (OSError, ValueError):
+            return []
+
+    def _song_context(self, run: Mapping[str, Any]) -> dict[str, Any]:
+        """Plan §2.2: the run's video brief, the last videos' sound findings, the owner's
+        notes and the listening labels' rules of thumb, for the song request."""
+        rows = [r for r in self._recent_videos() if r.workflow_id != run.get("workflow_id")]
+        brief = self.director.run_brief(str(run["workflow_id"])) if self.director else None
+        video_brief = {k: brief.get(k) for k in ("subgenre", "world", "thumbnail_style",
+                                                 "motion_profile", "concept", "differently")
+                       if brief.get(k)} if brief else {}
+        if not video_brief.get("world") and run.get("visual_world"):
+            video_brief["world"] = run.get("visual_world")
+        findings = direction.sound_findings(rows, self.windows)
+        for row in [r for r in rows if r.uploaded and r.media_package_id][:RECENT_VIDEOS]:
+            try:
+                findings += direction.contrast_findings(
+                    self.package(str(row.media_package_id)), row.title)
+            except Exception:  # noqa: BLE001, S112 - an unreadable package adds nothing
+                continue
+        return {k: v for k, v in {"video_brief": video_brief, "sound_findings": findings,
+                                  "owner_notes": self._owner_notes(),
+                                  "rules_of_thumb": direction.label_rules()}.items() if v}
 
     def style_choices(self) -> dict[str, Any]:
         """The Start button's sub-style picker: what can be chosen, what the last videos
@@ -515,10 +609,12 @@ class Studio:
         available = [str(s) for s in found.get("available") or []]
         if self.director is None or not available:
             return None
+        reflection = self.reflection() or {}
         fingerprint = json.dumps([available, found.get("recent") or [],
-                                  sorted(found.get("cooling") or {})], default=str)
+                                  sorted(found.get("cooling") or {}),
+                                  reflection.get("date")], default=str)
         return self.director.suggestion(available, fingerprint,
-                                        lambda: self._suggestion_context(found))
+                                        lambda: self._brief_context(found))
 
     def _suggestion_context(self, found: Mapping[str, Any]) -> dict[str, Any]:
         """What Claude reads for the suggestion (in the background, never on a request)."""
@@ -734,7 +830,7 @@ class Studio:
             "songs": len(songs),
             "tool": next((source for source, inbox in inboxes
                           if inbox == songs[0].sheet.parent), None)},
-            songs=songs, recent=recent)
+            songs=songs, recent=recent, context=self._song_context(run))
 
     def _art_brief(self, run: Mapping[str, Any], folder: Path) -> ArtBrief | None:
         """The package's three template pictures with their looks, the video's title,
@@ -1668,12 +1764,16 @@ class Studio:
         return {**answer, "note": entry}
 
     async def start_run(self, music: str, subgenre: str | None = None,
-                        length: str = "90_120m", request_id: str | None = None) -> Any:
+                        length: str = "90_120m", request_id: str | None = None,
+                        use_brief: bool = False) -> Any:
         """Start a run whose song prompts are for ``music`` (``suno`` or ``flow_music``);
         its inbox must be configured, or nobody could hand the songs in. ``subgenre`` is
         the owner's sub-style, one P2 has an arm for; ``None`` lets P2 pick.
         ``request_id`` is the page's id of this Start (one per form): a repeated click
-        sends the same id, so P2 answers with the first cycle (review 2026-11-26 #14)."""
+        sends the same id, so P2 answers with the first cycle (review 2026-11-26 #14).
+        ``use_brief``: the owner clicked "Use Claude's brief" (variety plan §2.1): the
+        current brief's world, thumbnail style, motion profile and concept go to P3, which
+        checks them again; the sub-style must be the brief's."""
         if self.start is None:
             raise _refuse(503, "start_not_configured", "starting runs is not configured")
         if length not in LENGTH_CHOICES and minutes_length(length) is None:
@@ -1703,10 +1803,65 @@ class Studio:
                 if name and name not in seen:
                     seen.append(name)
             avoid = tuple(seen)
-        extra = {} if request_id is None else {"request_id": request_id}
+        extra: dict[str, Any] = {} if request_id is None else {"request_id": request_id}
+        brief = styles.get("suggestion") if use_brief else None
+        if use_brief:
+            if not isinstance(brief, dict) or brief.get("state") != "ready":
+                raise _refuse(409, "brief_unavailable",
+                              "Claude's brief is not ready (or changed); start again")
+            if brief.get("subgenre") != subgenre:
+                raise _refuse(422, "brief_style_mismatch",
+                              f"Claude's brief is for {brief.get('subgenre')!r}, not "
+                              f"{subgenre!r}: choose its style or start without the brief")
+            if direction_of(brief):
+                extra["direction"] = direction_of(brief)
         started = await self.start(MUSIC_PROVIDERS[music], subgenre, avoid, length, **extra)
         self._styles_cache = None  # the new run is now one of the last videos
+        if use_brief and isinstance(brief, dict) and self.director is not None:
+            workflow = started.get("workflow_id") if isinstance(started, dict) else None
+            if workflow:
+                self.director.remember_run_brief(str(workflow), brief)
         return started
+
+
+def reflect_once(*, dotenv_path: str | Path = ".env",
+                 clock: Clock | None = None) -> dict[str, Any] | None:
+    """``plm studio reflect``: today's reflection (variety plan §2.5), written now when
+    none is stored for today; read-only over the database. ``None``: no live video yet, or
+    Claude gave nothing usable (the log says why)."""
+    from ..config import load_settings
+    from ..db import build_engine, session_factory
+
+    moment = (clock or SystemClock()).now()
+    engine = build_engine(load_settings(dotenv_path=dotenv_path))
+    brand = (os.environ.get("PLM_STUDIO_BRAND_ID")
+             or load_env_file(dotenv_path).get("PLM_STUDIO_BRAND_ID") or "longform_signal")
+    director = director_from_env(dotenv_path=dotenv_path, clock=clock)
+    paths = StudioPaths.from_env(dotenv_path=dotenv_path)
+    windows = load_windows(dotenv_path=dotenv_path)
+
+    def context() -> dict[str, Any] | None:
+        from analytics.storage.performance import performance_by_video
+
+        with engine.connect() as conn:
+            rows = load_channel_memory(conn, brand_id=brand, as_of=moment)
+        notes_file = paths.notes_file
+        if notes_file is not None and notes_file.is_file():
+            rows = attach_notes(rows, json.loads(notes_file.read_text(encoding="utf-8")))
+        ids = [r.youtube_video_id for r in rows if r.youtube_video_id]
+        try:
+            with session_factory(engine)() as session:
+                performance = performance_by_video(session, ids)
+        except Exception:  # noqa: BLE001 - no performance tables yet: results only
+            performance = {}
+        return direction.reflection_context(rows, performance, windows,
+                                            briefs=director.run_briefs(),
+                                            labels=STYLE_LABELS)
+
+    try:
+        return director.reflect_now(context)
+    finally:
+        engine.dispose()
 
 
 def build_studio(platform: Any, live: Any, actions: ExceptionActions, apis: Any,
@@ -1828,7 +1983,8 @@ def build_studio(platform: Any, live: Any, actions: ExceptionActions, apis: Any,
 
         async def start(music_provider: str, subgenre: str | None,
                         avoid: tuple[str, ...], length: str,
-                        request_id: str | None = None) -> dict[str, Any]:
+                        request_id: str | None = None,
+                        direction: dict[str, str] | None = None) -> dict[str, Any]:
             from dataclasses import asdict
 
             from ..pipeline.config import load_pipeline_config
@@ -1847,13 +2003,15 @@ def build_studio(platform: Any, live: Any, actions: ExceptionActions, apis: Any,
                     brand_id=brand, policy_version=policy,
                     now=(start_times.setdefault(request_id, (clock or SystemClock()).now())
                          if request_id else (clock or SystemClock()).now()),
-                    options=PipelineOptions(music_provider=music_provider),
+                    options=PipelineOptions(music_provider=music_provider,
+                                            video_direction=direction or None),
                     subgenre=subgenre, avoid_subgenres=avoid, duration_bucket=length,
                     request_id=request_id)
             except RunNotStarted as exc:
                 raise _refuse(409, exc.code, str(exc)) from exc
             return {**asdict(started), "music_provider": music_provider,
-                    "subgenre": subgenre, "avoided": list(avoid), "length": length}
+                    "subgenre": subgenre, "avoided": list(avoid), "length": length,
+                    **({"direction": direction} if direction else {})}
 
         async def cancel(workflow_id: str, reason: str) -> None:
             from ..pipeline.types import CancelSignal
@@ -1876,6 +2034,16 @@ def build_studio(platform: Any, live: Any, actions: ExceptionActions, apis: Any,
         with engine.connect() as conn:
             return load_channel_memory(conn, brand_id=studio_brand(),
                                        as_of=(clock or SystemClock()).now())
+
+    def performance(video_ids: Sequence[str]) -> Mapping[str, Any]:
+        if engine is None:
+            return {}
+        from analytics.storage.performance import performance_by_video
+
+        from ..db import session_factory
+
+        with session_factory(engine)() as session:
+            return performance_by_video(session, list(video_ids))
 
     def styles() -> dict[str, Any]:
         if platform is None:
@@ -1917,4 +2085,5 @@ def build_studio(platform: Any, live: Any, actions: ExceptionActions, apis: Any,
                   import_art=import_art, start=start, styles=styles, edit=edit,
                   reopen=reopen, store=store, cancel=cancel, video_stats=video_stats,
                   clock=clock or SystemClock(), memory=memory, windows=windows,
+                  performance=performance,
                   director=director_from_env(dotenv_path=dotenv_path, clock=clock))

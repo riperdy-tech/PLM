@@ -209,6 +209,9 @@ class StudioStartBody(BaseModel):
     request_id: str | None = Field(
         default=None, min_length=8, max_length=80,
         description="the page's id of this Start; a repeat with it starts nothing new")
+    use_brief: bool = Field(
+        default=False, description="the owner clicked \"Use Claude's brief\": its world, "
+                                   "thumbnail style, motion and concept go to P3")
 
 
 def _http(refused: ActionRefused) -> HTTPException:
@@ -476,7 +479,7 @@ def _studio_routes(app: FastAPI, studio: Studio, require_token: Any) -> None:
     async def studio_start(body: StudioStartBody) -> dict[str, Any]:
         return {"started": await guarded_async(
             lambda: studio.start_run(body.music, body.subgenre, body.length,
-                                     body.request_id))}
+                                     body.request_id, use_brief=body.use_brief))}
 
     @app.put("/api/studio/songs/{stem}", dependencies=[Depends(require_token)])
     async def studio_song(stem: str, request: Request) -> dict[str, Any]:

@@ -28,6 +28,21 @@ no tools, no session, from an empty temporary folder so no project context is lo
   appended to every accepted scene. Stored once in the job's ``job.json`` (template kept
   as ``template_prompt`` and ``template_text``) and ``PROMPTS.md``; a job with an image
   already saved is never rewritten.
+* **Video brief at Start (variety plan 2026-11-28 §2.1).** The style suggestion grew into
+  a brief: sub-style (P2's list), world, thumbnail style and motion profile (P3's lists
+  for focus, minus what the recent videos used), a one-sentence concept and what to do
+  differently, from channel memory (the last videos with their results, verdicts and
+  notes) and the latest daily reflection. Each part is checked (:func:`check_brief`); a
+  refused part is left out. The owner clicks "Use Claude's brief" and P3 checks it again.
+* **Daily reflection (§2.5).** Once a day Claude reads every live video's results against
+  the channel's own median and returns what the next videos should keep and change, with
+  evidence (:func:`check_reflection`), stored once per day in
+  ``data/director/reflections.jsonl`` and fed to the next brief. Read-only.
+* **Housekeeping (§1.7).** The brief is kept in ``data/director/cache.json``
+  (``PLM_STUDIO_DIRECTOR_CACHE``) across restarts; at most ``PLM_STUDIO_DIRECTOR_DAILY_CAP``
+  (default 40) Claude calls a day, counted in the log; tokens and cost are logged when the
+  CLI reports them; a song or picture request that failed for a transient reason
+  (:data:`TRANSIENT`) is asked again on a later pass instead of closing the record.
 * **Off switch.** ``PLM_STUDIO_DIRECTOR=off``. Every call is logged to
   ``data/director/log.jsonl`` (``PLM_STUDIO_DIRECTOR_LOG``).
 """
@@ -45,6 +60,7 @@ import threading
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
 from typing import Any, Final
 
@@ -52,16 +68,56 @@ from ..clock import Clock, SystemClock
 from ..dotenv import load_env_file
 
 __all__ = [
-    "ArtBrief", "ArtVariant", "Brief", "Director", "DirectorUnavailable", "Facts", "Reply",
-    "Song", "art_job_open", "art_problem", "claude_argv", "claude_command", "cli_runner",
-    "director_from_env", "exclude_problem", "parse_cli_output", "recent_art",
-    "recorded_prompts", "styles_problem", "waiting_songs"]
+    "TRANSIENT",
+    "ArtBrief",
+    "ArtVariant",
+    "Brief",
+    "BriefBounds",
+    "Director",
+    "DirectorUnavailable",
+    "Facts",
+    "Reply",
+    "Song",
+    "art_job_open",
+    "art_problem",
+    "brief_schema",
+    "check_brief",
+    "check_reflection",
+    "claude_argv",
+    "claude_command",
+    "cli_runner",
+    "concept_problem",
+    "direction_of",
+    "director_from_env",
+    "exclude_problem",
+    "latest_reflection",
+    "parse_cli_output",
+    "recent_art",
+    "recorded_prompts",
+    "reflection_for",
+    "styles_problem",
+    "waiting_songs",
+]
 
 SWITCH_VAR: Final = "PLM_STUDIO_DIRECTOR"
 MODEL_VAR: Final = "PLM_STUDIO_DIRECTOR_MODEL"
 LOG_VAR: Final = "PLM_STUDIO_DIRECTOR_LOG"
+CACHE_VAR: Final = "PLM_STUDIO_DIRECTOR_CACHE"
+CAP_VAR: Final = "PLM_STUDIO_DIRECTOR_DAILY_CAP"
+REFLECTIONS_VAR: Final = "PLM_STUDIO_DIRECTOR_REFLECTIONS"
 DEFAULT_MODEL: Final = "sonnet"
 DEFAULT_LOG: Final = "data/director/log.jsonl"
+DEFAULT_CACHE: Final = "data/director/cache.json"
+DEFAULT_REFLECTIONS: Final = "data/director/reflections.jsonl"
+DEFAULT_DAILY_CAP: Final = 40
+"""Claude calls a day (the plan's owner decision 4: suggested 40)."""
+RETRY_TRANSIENT_SECONDS: Final = 900.0
+"""A request that failed for a transient reason is asked again after 15 minutes."""
+TRANSIENT: Final = frozenset({"timeout", "claude_error", "claude_not_installed",
+                              "claude_not_runnable", "not_available", "cap_reached"})
+"""Fallback reasons that may pass (a slow answer, a usage limit, the CLI missing for a
+while, the daily cap): the record stays open and is asked again later. A refused or
+nonsense answer is not transient: its record is closed with the template."""
 TIMEOUT_SECONDS: Final = 180.0
 RETRY_SUGGESTION_SECONDS: Final = 1800.0
 """A failed style suggestion is asked again after half an hour at the earliest."""
@@ -84,6 +140,9 @@ class DirectorUnavailable(Exception):
 class Reply:
     answer: dict[str, Any]
     model: str
+    usage: dict[str, int] | None = None
+    """Token counts the CLI reported (input, output, cache read and creation)."""
+    cost_usd: float | None = None
 
 
 Runner = Callable[[str, str, Mapping[str, Any], float], Reply]
@@ -144,9 +203,16 @@ def parse_cli_output(stdout: str, returncode: int, stderr: str) -> Reply:
             answer = None
     if not isinstance(answer, dict):
         raise DirectorUnavailable("invalid_json", "no structured answer")
-    usage = out.get("modelUsage")
-    model = next(iter(usage), "") if isinstance(usage, dict) and usage else ""
-    return Reply(answer, str(model))
+    models = out.get("modelUsage")
+    model = next(iter(models), "") if isinstance(models, dict) and models else ""
+    usage = out.get("usage")
+    tokens = ({k: v for k, v in usage.items() if k.endswith("tokens")
+               and isinstance(v, int) and not isinstance(v, bool)}
+              if isinstance(usage, dict) else {})
+    cost = out.get("total_cost_usd")
+    return Reply(answer, str(model), usage=tokens or None,
+                 cost_usd=float(cost) if isinstance(cost, (int, float))
+                 and not isinstance(cost, bool) else None)
 
 
 def cli_runner(model: str, *, command: Sequence[str] | None = None,
@@ -333,6 +399,10 @@ class Brief:
     direction: dict[str, Any]
     songs: list[Song]
     recent: list[dict[str, Any]]
+    context: dict[str, Any] = field(default_factory=dict)
+    """Variety plan §2.2: ``video_brief`` (the brief the run started from),
+    ``sound_findings`` (plain sentences on how the last videos sounded),
+    ``owner_notes`` and ``rules_of_thumb`` (the owner's listening labels); each optional."""
 
 
 def _load(path: Path) -> dict[str, Any] | None:
@@ -632,11 +702,17 @@ SONGS_SYSTEM: Final = (
     "allowed words followed by \"mood\" (never \"study mood\"). Answer only with the "
     "requested JSON.")
 
-STYLE_SYSTEM: Final = (
+BRIEF_SYSTEM: Final = (
     "You advise the owner of a YouTube channel of instrumental deep-focus electronic "
-    "music on the sub-style of the next video. Pick exactly one sub-style from the list "
-    "given, so the channel does not sound alike from one video to the next and leans "
-    "towards what viewers responded to. Give a one-line reason (at most 160 characters). "
+    "music for work on the brief of the next video. Pick exactly one sub-style from the "
+    "list given and, where offered, one visual world, one thumbnail style and one motion "
+    "profile from their lists, so the next video is clearly different from the last ones "
+    "and leans towards what viewers responded to (compare each video's results with the "
+    "channel's own median, not with other channels). Write a one-sentence concept of the "
+    "video (at most 128 characters): a scene and a working moment, plain words, no artist "
+    "or brand names, no URLs, nothing about sleep, relaxation, meditation, brainwaves, Hz "
+    "or health, no vocals. Say in one or two sentences what to do differently from the "
+    "last videos, and give a one-line reason (at most 160 characters) for the pick. "
     "Answer only with the requested JSON.")
 
 SONGS_SCHEMA: Final[dict[str, Any]] = {
@@ -665,16 +741,26 @@ def songs_prompt(brief: Brief) -> str:
         f"{json.dumps(songs, ensure_ascii=False, indent=1)}\n\n"
         "The last videos' prompts, newest first (sound different from them):\n"
         f"{json.dumps(brief.recent, ensure_ascii=False, indent=1)}\n\n"
+        f"{_song_context(brief.context)}"
         "Return songs: one entry per stem with styles (the full text for its box) and, for "
         "a Styles box only, exclude (what to keep out); and review: one to three sentences "
         "on how the songs differ from each other and from the last videos.")
 
 
-def style_schema(available: Sequence[str]) -> dict[str, Any]:
-    return {"type": "object",
-            "properties": {"subgenre": {"type": "string", "enum": list(available)},
-                           "reason": {"type": "string"}},
-            "required": ["subgenre", "reason"]}
+_SONG_CONTEXT: Final = (
+    ("video_brief", "The video's brief (what this video is about; let the songs fit it)"),
+    ("sound_findings", ("What the measurements found about the last videos' sound (move "
+                       "away from what they share)")),
+    ("owner_notes", ("The owner's notes from the Studio, newest first (take them into "
+                    "account)")),
+    ("rules_of_thumb", ("Rules of thumb from the owner's listening labels (what makes two "
+                       "songs sound alike or different to the owner's ears)")))
+
+
+def _song_context(context: Mapping[str, Any]) -> str:
+    """The optional parts of the song request (plan §2.2), each only when it has content."""
+    return "".join(f"{label}:\n{json.dumps(context[key], ensure_ascii=False, indent=1)}\n\n"
+                   for key, label in _SONG_CONTEXT if context.get(key))
 
 
 ART_SYSTEM: Final = (
@@ -729,6 +815,255 @@ def art_prompt(brief: ArtBrief) -> str:
         "the recent videos.")
 
 
+# -- the video brief (plan §2.1) -------------------------------------------------------------
+
+CONCEPT_LIMIT: Final = 128
+"""P3's limit for a concept (``experiments.genome.engine.CONCEPT_LIMIT``)."""
+NOTE_LIMIT: Final = 400
+BRIEF_CHOICES: Final = ("world", "thumbnail_style", "motion_profile")
+"""The brief's parts chosen from P3's lists (channel memory's names)."""
+DIRECTION_KEYS: Final = {"world": "visual_world", "thumbnail_style": "thumbnail_family",
+                         "motion_profile": "visual_motion_profile"}
+"""Brief part -> P3's genome dimension (``experiments.api.schemas.VideoDirection``)."""
+_OFF_GENRE: Final = re.compile(
+    r"\b(?:lo-?fi|jazz|hip[\s-]?hop|r&b|rnb|city pop|trap|techno|edm|dubstep|metal|rock|"
+    r"pop song|k-?pop|classical)\b", re.IGNORECASE)
+"""Genres outside the focus identity (ADR-0044)."""
+_SENTENCE_BREAK: Final = re.compile(r"[.!?]\s+\S")
+
+
+@dataclass(frozen=True, slots=True)
+class BriefBounds:
+    """What a brief may choose: per sub-style, P3's allowed worlds, thumbnail styles and
+    motion profiles for focus, already without the ones the recent videos used (the
+    Studio builds it from P3's templates and channel memory)."""
+
+    allowed: Mapping[str, Mapping[str, tuple[str, ...]]]
+    """sub-style -> part (:data:`BRIEF_CHOICES`) -> allowed values."""
+    recent: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    """part -> the values the recent videos used (shown to Claude as "used lately")."""
+
+    def choices(self, part: str, available: Sequence[str]) -> list[str]:
+        return sorted({v for s in available for v in self.allowed.get(s, {}).get(part, ())})
+
+
+def _clean(value: Any) -> str:
+    return " ".join(str(value or "").split())
+
+
+def concept_problem(text: str) -> str | None:
+    """Why a brief's concept cannot be used, or ``None``: one sentence of 12 to
+    :data:`CONCEPT_LIMIT` characters inside the focus identity."""
+    if len(text) > CONCEPT_LIMIT:
+        return f"is more than {CONCEPT_LIMIT} characters ({len(text)})"
+    if len(text) < 12 or len(text.split()) < 3:
+        return "is too short for a concept"
+    if any(c in text for c in "{}") or _SENTENCE_BREAK.search(text.strip()):
+        return "is not one plain sentence"
+    if _URL.search(text):
+        return "contains a URL"
+    claim = _CLAIM.search(text)
+    if claim:
+        return f"makes a claim or reads as sleep or meditation ({claim.group(0)!r})"
+    off = _OFF_MOOD.search(_NEGATED_WORD.sub(" ", text))
+    if off:
+        return f"names a mood outside the focus identity ({off.group(0)!r})"
+    vocal = _VOCAL_WORD.search(_VOCAL_NEGATED.sub(" ", text))
+    if vocal:
+        return f"names a vocal part ({vocal.group(0)!r})"
+    genre = _OFF_GENRE.search(text)
+    if genre:
+        return f"names a genre outside the focus identity ({genre.group(0)!r})"
+    return _artist_problem(text)
+
+
+def _note_problem(text: str, limit: int = NOTE_LIMIT) -> str | None:
+    if len(text) > limit:
+        return f"is more than {limit} characters"
+    if _URL.search(text):
+        return "contains a URL"
+    return _artist_problem(text)
+
+
+def brief_schema(available: Sequence[str], bounds: BriefBounds | None) -> dict[str, Any]:
+    """The brief's JSON schema: P2's sub-styles, and P3's allowed lists where any is left."""
+    properties: dict[str, Any] = {"subgenre": {"type": "string", "enum": list(available)},
+                                  "reason": {"type": "string"},
+                                  "concept": {"type": "string"},
+                                  "differently": {"type": "string"}}
+    for part in BRIEF_CHOICES:
+        listed = [] if bounds is None else bounds.choices(part, available)
+        if listed:
+            properties[part] = {"type": "string", "enum": listed}
+    return {"type": "object", "properties": properties,
+            "required": ["subgenre", "reason", *(p for p in BRIEF_CHOICES if p in properties),
+                         "concept", "differently"]}
+
+
+def check_brief(answer: Mapping[str, Any], available: Sequence[str],
+                bounds: BriefBounds | None) -> dict[str, Any]:
+    """The brief's usable parts (``refused``: part -> why each other one was left out).
+    A sub-style outside P2's list refuses the whole brief (``not_available``)."""
+    pick = answer.get("subgenre")
+    if pick not in available:
+        raise DirectorUnavailable("not_available", f"{pick!r} is not in P2's list")
+    out: dict[str, Any] = {"subgenre": pick, "reason": _clean(answer.get("reason"))[:200]}
+    refused: dict[str, str] = {}
+    allowed = {} if bounds is None else bounds.allowed.get(str(pick), {})
+    for part in BRIEF_CHOICES:
+        value = _clean(answer.get(part))
+        if not value:
+            continue
+        if value in allowed.get(part, ()):
+            out[part] = value
+        else:
+            refused[part] = (f"{value!r} is not one of P3's choices for this sub-style that "
+                             "the recent videos left free")
+    for part, check in (("concept", concept_problem), ("differently", _note_problem)):
+        text = _clean(answer.get(part))
+        problem = check(text) if text else None
+        if text and problem is None:
+            out[part] = text
+        elif text:
+            refused[part] = f"{part} {problem}"
+    out["refused"] = refused
+    return out
+
+
+def direction_of(brief: Mapping[str, Any]) -> dict[str, str]:
+    """P3's ``direction`` from a checked brief: only the parts it kept."""
+    found = {DIRECTION_KEYS[p]: str(brief[p]) for p in BRIEF_CHOICES if brief.get(p)}
+    if brief.get("concept"):
+        found["concept"] = str(brief["concept"])
+    return found
+
+
+def brief_prompt(context: Mapping[str, Any]) -> str:
+    shown = {k: v for k, v in context.items() if k != "bounds"}
+    bounds = context.get("bounds")
+    if isinstance(bounds, BriefBounds):
+        available = [str(a.get("id") if isinstance(a, Mapping) else a)
+                     for a in context.get("available") or []]
+        shown["choices"] = {part: {"choose_from": bounds.choices(part, available),
+                                   "used_lately": list(bounds.recent.get(part, ()))}
+                            for part in BRIEF_CHOICES}
+    return ("Write the brief of the next video.\n\n"
+            f"{json.dumps(shown, ensure_ascii=False, indent=1, default=str)}")
+
+
+# -- the daily reflection (plan §2.5) --------------------------------------------------------
+
+REFLECTION_SYSTEM: Final = (
+    "You review the results of a YouTube channel of instrumental deep-focus electronic "
+    "music for work, once a day, for its owner. Compare each live video with the "
+    "channel's own median (views, impressions, click-through rate, average percentage "
+    "viewed, average view duration) and with its verdict, sub-style, world, thumbnail "
+    "style, concept and sound. Say what the next videos should keep and what they should "
+    "change, as short plain sentences, and back them with evidence: each evidence item "
+    "names one video id from the list given, one metric and its value against the "
+    "median. Do not invent numbers or videos; with little data, say so and keep the "
+    "advice modest. No artist names, no URLs. Answer only with the requested JSON.")
+
+REFLECTION_METRICS: Final = ("views", "impressions", "ctr", "average_percentage_viewed",
+                             "average_view_duration", "verdict", "sound")
+
+REFLECTION_SCHEMA: Final[dict[str, Any]] = {
+    "type": "object",
+    "properties": {
+        "note": {"type": "string"},
+        "keep": {"type": "array", "items": {"type": "string"}},
+        "change": {"type": "array", "items": {"type": "string"}},
+        "evidence": {"type": "array", "items": {
+            "type": "object",
+            "properties": {"video_id": {"type": "string"},
+                           "metric": {"type": "string", "enum": list(REFLECTION_METRICS)},
+                           "value": {"type": "string"},
+                           "vs_median": {"type": "string"}},
+            "required": ["video_id", "metric", "value", "vs_median"]}}},
+    "required": ["note", "keep", "change", "evidence"]}
+
+
+def check_reflection(answer: Mapping[str, Any], video_ids: Iterable[str]) -> dict[str, Any]:
+    """The reflection's usable parts. Evidence must name a video that was shown and a known
+    metric; a reflection without a usable note or any such evidence is refused
+    (``invalid_answer``)."""
+    known = set(video_ids)
+    note = _clean(answer.get("note"))
+    problem = _note_problem(note, 600) if note else "is empty"
+    if problem:
+        raise DirectorUnavailable("invalid_answer", f"note {problem}")
+
+    def points(key: str) -> list[str]:
+        raw = answer.get(key)
+        texts = [_clean(x) for x in raw if isinstance(x, str)] if isinstance(raw, list) else []
+        return [t for t in texts if t and _note_problem(t, 200) is None][:5]
+
+    evidence = []
+    for item in answer.get("evidence") or []:
+        if (isinstance(item, Mapping) and str(item.get("video_id")) in known
+                and item.get("metric") in REFLECTION_METRICS):
+            evidence.append({k: _clean(item.get(k))[:80]
+                             for k in ("video_id", "metric", "value", "vs_median")})
+    if not evidence:
+        raise DirectorUnavailable("invalid_answer", "no evidence names a video shown")
+    given = answer.get("evidence")
+    return {"note": note, "keep": points("keep"), "change": points("change"),
+            "evidence": evidence[:12],
+            "refused_evidence": (len(given) if isinstance(given, list) else 0) - len(evidence)}
+
+
+def _reflections(path: Path | None) -> list[dict[str, Any]]:
+    if path is None or not path.is_file():
+        return []
+    found = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(entry, dict) and entry.get("date"):
+            found.append(entry)
+    return found
+
+
+def reflection_for(path: Path | None, day: date) -> dict[str, Any] | None:
+    """The day's stored reflection (one per day), or ``None``."""
+    return next((e for e in _reflections(path) if e["date"] == day.isoformat()), None)
+
+
+def latest_reflection(path: Path | None) -> dict[str, Any] | None:
+    """The newest stored reflection with a note (a refused day is skipped)."""
+    return next((e for e in reversed(_reflections(path)) if e.get("note")), None)
+
+
+# -- running the requests --------------------------------------------------------------------
+
+
+@dataclass
+class _Call:
+    """One job's Claude call, for the log: whether it was made and what it cost."""
+
+    made: bool = False
+    reply: Reply | None = None
+
+    def spent(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"calls": int(self.made)}
+        if self.reply is not None and self.reply.usage:
+            out["usage"] = self.reply.usage
+        if self.reply is not None and self.reply.cost_usd is not None:
+            out["cost_usd"] = self.reply.cost_usd
+        return out
+
+
+def _reason(exc: Exception) -> str:
+    return (f"{exc.reason}: {exc.detail}" if isinstance(exc, DirectorUnavailable)
+            else f"{type(exc).__name__}: {exc}")[:300]
+
+
+def _transient(exc: Exception) -> bool:
+    return isinstance(exc, DirectorUnavailable) and exc.reason in TRANSIENT
+
+
 def _in_thread(job: Callable[[], None]) -> None:
     threading.Thread(target=job, name="plm-director", daemon=True).start()
 
@@ -744,10 +1079,20 @@ class Director:
     clock: Clock = field(default_factory=SystemClock)
     spawn: Callable[[Callable[[], None]], None] = _in_thread
     timeout: float = TIMEOUT_SECONDS
+    daily_cap: int = DEFAULT_DAILY_CAP
+    cache_path: Path | None = None
+    """The brief kept across restarts (and the brief each run started from)."""
+    reflections_path: Path | None = None
+    retry_seconds: float = RETRY_TRANSIENT_SECONDS
     _lock: Any = field(default_factory=threading.Lock)
     _started: set[str] = field(default_factory=set)
     _running: set[str] = field(default_factory=set)
+    _retry_at: dict[str, float] = field(default_factory=dict)
+    """A key whose request failed for a transient reason -> when it may be asked again."""
     _suggestion: tuple[str, dict[str, Any], float] | None = None
+    _cache: dict[str, Any] | None = None
+    _day: tuple[str, int] | None = None
+    """(UTC date, Claude calls made that day): counted from the log once per day."""
 
     @property
     def enabled(self) -> bool:
@@ -765,10 +1110,87 @@ class Director:
             with self.log_path.open("a", encoding="utf-8") as log:
                 log.write(line + "\n")
 
-    def _ask(self, system: str, prompt: str, schema: Mapping[str, Any]) -> Reply:
+    def _logged_calls(self, day: str) -> int:
+        """Claude calls the log records for ``day`` (``YYYY-MM-DD``)."""
+        if self.log_path is None or not self.log_path.is_file():
+            return 0
+        total = 0
+        for line in self.log_path.read_text(encoding="utf-8").splitlines():
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(entry, dict) and str(entry.get("at", "")).startswith(day):
+                total += int(entry.get("calls") or 0)
+        return total
+
+    def calls_today(self) -> int:
+        day = self.clock.now().date().isoformat()
+        with self._lock:
+            if self._day is None or self._day[0] != day:
+                self._day = (day, self._logged_calls(day))
+            return self._day[1]
+
+    def _ask(self, system: str, prompt: str, schema: Mapping[str, Any],
+             call: _Call | None = None) -> Reply:
+        """One Claude call, unless the day's cap is spent (``cap_reached``)."""
         if self.runner is None:
             raise DirectorUnavailable("off")
-        return self.runner(system, prompt, schema, self.timeout)
+        made = self.calls_today()
+        with self._lock:
+            if made >= self.daily_cap:
+                raise DirectorUnavailable(
+                    "cap_reached", f"{made} Claude calls today, the cap is {self.daily_cap} "
+                    f"({CAP_VAR})")
+            assert self._day is not None
+            self._day = (self._day[0], self._day[1] + 1)
+        if call is not None:
+            call.made = True
+        reply = self.runner(system, prompt, schema, self.timeout)
+        if call is not None:
+            call.reply = reply
+        return reply
+
+    # -- the cache (plan §1.7: the brief survives a restart) -----------------------------
+
+    def _cached(self) -> dict[str, Any]:
+        if self._cache is None:
+            self._cache = {}
+            if self.cache_path is not None and self.cache_path.is_file():
+                try:
+                    loaded = json.loads(self.cache_path.read_text(encoding="utf-8"))
+                    self._cache = loaded if isinstance(loaded, dict) else {}
+                except (OSError, ValueError):
+                    self._cache = {}
+        return self._cache
+
+    def _save_cache(self, **changes: Any) -> None:
+        with self._lock:
+            cache = {**self._cached(), **changes}
+            self._cache = cache
+            if self.cache_path is None:
+                return
+            self.cache_path.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                _write_atomic(self.cache_path,
+                              json.dumps(cache, indent=1, ensure_ascii=False) + "\n")
+            except OSError:
+                pass  # kept in memory; the next save tries again
+
+    def remember_run_brief(self, workflow_id: str, brief: Mapping[str, Any]) -> None:
+        """The brief a run started from, for its song request (plan §2.2)."""
+        runs = dict(self._cached().get("runs") or {})
+        runs[workflow_id] = dict(brief)
+        self._save_cache(runs=dict(list(runs.items())[-50:]))
+
+    def run_brief(self, workflow_id: str) -> dict[str, Any] | None:
+        found = self.run_briefs().get(workflow_id)
+        return dict(found) if isinstance(found, dict) else None
+
+    def run_briefs(self) -> dict[str, Any]:
+        """Workflow id -> the brief that run started from."""
+        found = self._cached().get("runs")
+        return dict(found) if isinstance(found, dict) else {}
 
     # -- song prompts ----------------------------------------------------------------------
 
@@ -787,20 +1209,28 @@ class Director:
             return False
         with self._lock:
             if key in self._started:
-                return False
+                due = self._retry_at.get(key)
+                if due is None or time.monotonic() < due:
+                    return False
+                del self._retry_at[key]  # failed for a transient reason: ask again
             self._started.add(key)
             self._running.add(key)
         self.spawn(job)
         return True
 
+    def _retry_later(self, key: str) -> None:
+        with self._lock:
+            self._retry_at[key] = time.monotonic() + self.retry_seconds
+
     def _write_job(self, key: str, prepare: Callable[[], Brief | None]) -> None:
         began = time.monotonic()
         brief: Brief | None = None
+        call = _Call()
         try:
             brief = prepare()
             if brief is None or not brief.songs:
                 return
-            reply = self._ask(SONGS_SYSTEM, songs_prompt(brief), SONGS_SCHEMA)
+            reply = self._ask(SONGS_SYSTEM, songs_prompt(brief), SONGS_SCHEMA, call)
             answered = reply.answer.get("songs")
             if not isinstance(answered, list):
                 raise DirectorUnavailable("invalid_answer", "no list of songs")
@@ -826,11 +1256,13 @@ class Director:
             self._log(what="song_prompts", key=key, ok=True, fallback=None,
                       model=reply.model or self.model, songs=len(brief.songs),
                       accepted=len(written), refused=refused,
-                      seconds=round(time.monotonic() - began, 1))
+                      seconds=round(time.monotonic() - began, 1), **call.spent())
         except Exception as exc:  # noqa: BLE001 - every failure keeps the template texts
-            reason = (f"{exc.reason}: {exc.detail}" if isinstance(exc, DirectorUnavailable)
-                      else f"{type(exc).__name__}: {exc}")[:300]
-            if brief is not None and brief.songs:
+            reason = _reason(exc)
+            retry = _transient(exc)
+            if retry:  # the record stays open: a later pass asks again (plan §1.7)
+                self._retry_later(key)
+            elif brief is not None and brief.songs:
                 try:
                     _store(brief.songs, {}, {}, {"model": self.model,
                                                  "at": self.clock.now().isoformat(),
@@ -838,8 +1270,8 @@ class Director:
                 except OSError:
                     pass  # the sheet stays as P4 wrote it; the log says why
             self._log(what="song_prompts", key=key, ok=False, fallback=reason,
-                      model=self.model, accepted=0,
-                      seconds=round(time.monotonic() - began, 1))
+                      model=self.model, accepted=0, retry=retry,
+                      seconds=round(time.monotonic() - began, 1), **call.spent())
         finally:
             with self._lock:
                 self._running.discard(key)
@@ -849,11 +1281,12 @@ class Director:
     def _art_job(self, key: str, prepare: Callable[[], ArtBrief | None]) -> None:
         began = time.monotonic()
         brief: ArtBrief | None = None
+        call = _Call()
         try:
             brief = prepare()
             if brief is None or not brief.variants:
                 return
-            reply = self._ask(ART_SYSTEM, art_prompt(brief), ART_SCHEMA)
+            reply = self._ask(ART_SYSTEM, art_prompt(brief), ART_SCHEMA, call)
             answered = reply.answer.get("pictures")
             if not isinstance(answered, list):
                 raise DirectorUnavailable("invalid_answer", "no list of pictures")
@@ -883,11 +1316,13 @@ class Director:
             self._log(what="thumbnail_prompts", key=key, ok=True, fallback=None,
                       model=reply.model or self.model, accepted=len(written),
                       refused=refused, stored=stored,
-                      seconds=round(time.monotonic() - began, 1))
+                      seconds=round(time.monotonic() - began, 1), **call.spent())
         except Exception as exc:  # noqa: BLE001 - every failure keeps the template prompts
-            reason = (f"{exc.reason}: {exc.detail}" if isinstance(exc, DirectorUnavailable)
-                      else f"{type(exc).__name__}: {exc}")[:300]
-            if brief is not None and brief.variants:
+            reason = _reason(exc)
+            retry = _transient(exc)
+            if retry:  # the job stays open: a later pass asks again (plan §1.7)
+                self._retry_later(key)
+            elif brief is not None and brief.variants:
                 try:
                     _store_art(brief, {}, {}, {"model": self.model,
                                                "at": self.clock.now().isoformat(),
@@ -895,23 +1330,32 @@ class Director:
                 except OSError:
                     pass  # the job stays as P6 wrote it; the log says why
             self._log(what="thumbnail_prompts", key=key, ok=False, fallback=reason,
-                      model=self.model, accepted=0,
-                      seconds=round(time.monotonic() - began, 1))
+                      model=self.model, accepted=0, retry=retry,
+                      seconds=round(time.monotonic() - began, 1), **call.spent())
         finally:
             with self._lock:
                 self._running.discard(key)
 
-    # -- the Start menu's suggestion -------------------------------------------------------
+    # -- the Start menu's brief (plan §2.1) ------------------------------------------------
 
     def suggestion(self, available: Sequence[str], fingerprint: str,
                    prepare: Callable[[], dict[str, Any]]) -> dict[str, Any] | None:
-        """Claude's suggested sub-style for the next video: the cached answer for
-        ``fingerprint`` (the available styles and the last videos), else ``thinking``
-        while it is worked out in the background. ``None``: turned off."""
+        """Claude's brief for the next video: the cached answer for ``fingerprint`` (the
+        available styles, the last videos, the latest reflection), kept across restarts,
+        else ``thinking`` while it is worked out in the background. ``None``: turned off.
+
+        ``prepare`` (run in the background) gives what Claude reads, with ``bounds``
+        (:class:`BriefBounds`) for P3's allowed lists."""
         if self.runner is None or not available:
             return None
         with self._lock:
             cached = self._suggestion
+            if cached is None:
+                stored = self._cached().get("brief")
+                if (isinstance(stored, dict) and stored.get("fingerprint") == fingerprint
+                        and isinstance(stored.get("result"), dict)):
+                    cached = self._suggestion = (fingerprint, dict(stored["result"]),
+                                                 time.monotonic())
             if cached and cached[0] == fingerprint and (
                     cached[1]["state"] != "unavailable"
                     or time.monotonic() - cached[2] < RETRY_SUGGESTION_SECONDS):
@@ -924,40 +1368,115 @@ class Director:
     def _suggest_job(self, available: list[str], fingerprint: str,
                      prepare: Callable[[], dict[str, Any]]) -> None:
         began = time.monotonic()
+        call = _Call()
         try:
             context = prepare()
-            prompt = ("Choose the sub-style of the next video.\n\n"
-                      f"Available sub-styles (choose one): "
-                      f"{json.dumps(context.get('available'), ensure_ascii=False)}\n\n"
-                      "The last videos, newest first (style, title, YouTube counters when "
-                      f"published, a few of their song prompts):\n"
-                      f"{json.dumps(context.get('videos'), ensure_ascii=False, indent=1)}")
-            reply = self._ask(STYLE_SYSTEM, prompt, style_schema(available))
-            pick = reply.answer.get("subgenre")
-            if pick not in available:
-                raise DirectorUnavailable("not_available", f"{pick!r} is not in P2's list")
+            bounds = context.get("bounds")
+            bounds = bounds if isinstance(bounds, BriefBounds) else None
+            reply = self._ask(BRIEF_SYSTEM, brief_prompt(context),
+                              brief_schema(available, bounds), call)
             result: dict[str, Any] = {
-                "state": "ready", "subgenre": pick,
-                "reason": " ".join(str(reply.answer.get("reason") or "").split())[:200],
+                "state": "ready", **check_brief(reply.answer, available, bounds),
                 "model": reply.model or self.model, "at": self.clock.now().isoformat()}
-            self._log(what="style_suggestion", ok=True, fallback=None, subgenre=pick,
-                      model=result["model"], seconds=round(time.monotonic() - began, 1))
+            self._log(what="video_brief", ok=True, fallback=None, subgenre=result["subgenre"],
+                      refused=result["refused"], model=result["model"],
+                      seconds=round(time.monotonic() - began, 1), **call.spent())
         except Exception as exc:  # noqa: BLE001 - the menu still works without it
-            reason = (f"{exc.reason}: {exc.detail}" if isinstance(exc, DirectorUnavailable)
-                      else f"{type(exc).__name__}: {exc}")[:300]
+            reason = _reason(exc)
             result = {"state": "unavailable", "reason": reason}
-            self._log(what="style_suggestion", ok=False, fallback=reason, model=self.model,
-                      seconds=round(time.monotonic() - began, 1))
+            self._log(what="video_brief", ok=False, fallback=reason, model=self.model,
+                      seconds=round(time.monotonic() - began, 1), **call.spent())
         with self._lock:
-            if self._suggestion and self._suggestion[0] == fingerprint:
-                self._suggestion = (fingerprint, result, time.monotonic())
+            if not (self._suggestion and self._suggestion[0] == fingerprint):
+                return
+            self._suggestion = (fingerprint, result, time.monotonic())
+        if result["state"] == "ready":
+            self._save_cache(brief={"fingerprint": fingerprint, "result": result})
+
+    # -- the daily reflection (plan §2.5) --------------------------------------------------
+
+    def reflection_due(self) -> bool:
+        """No reflection stored for today and none being written."""
+        return (self.runner is not None and self.reflections_path is not None
+                and "reflection" not in self._running
+                and reflection_for(self.reflections_path, self.clock.now().date()) is None)
+
+    def reflect_daily(self, prepare: Callable[[], dict[str, Any] | None]) -> bool:
+        """Start today's reflection in the background unless it is stored or running (a
+        transient failure is asked again after :attr:`retry_seconds`)."""
+        if not self.reflection_due():
+            return False
+        key = f"reflection:{self.clock.now().date().isoformat()}"
+        return self._start(key, lambda: self._reflect_job(key, prepare))
+
+    def reflect_now(self, prepare: Callable[[], dict[str, Any] | None]) -> dict[str, Any] | None:
+        """Today's reflection, written now when none is stored (the CLI); ``None`` when
+        there is nothing to reflect on or Claude gave nothing usable."""
+        day = self.clock.now().date()
+        stored = reflection_for(self.reflections_path, day)
+        if stored is None and self.runner is not None:
+            self._reflect_job(f"reflection:{day.isoformat()}", prepare)
+            stored = reflection_for(self.reflections_path, day)
+        return stored
+
+    def _reflect_job(self, key: str, prepare: Callable[[], dict[str, Any] | None]) -> None:
+        began = time.monotonic()
+        call = _Call()
+        day = self.clock.now().date()
+        with self._lock:
+            self._running.update({key, "reflection"})
+        try:
+            context = prepare()
+            if not context or not context.get("videos"):
+                return  # nothing live to reflect on yet: no call, nothing stored
+            reply = self._ask(REFLECTION_SYSTEM,
+                              "Write today's reflection.\n\n"
+                              + json.dumps(context, ensure_ascii=False, indent=1, default=str),
+                              REFLECTION_SCHEMA, call)
+            ids = [str(v.get("video_id")) for v in context["videos"] if isinstance(v, dict)]
+            entry: dict[str, Any] = {**check_reflection(reply.answer, ids),
+                                     "model": reply.model or self.model,
+                                     "videos": len(ids), "reason": None}
+            self._log(what="reflection", ok=True, fallback=None, model=entry["model"],
+                      evidence=len(entry["evidence"]),
+                      seconds=round(time.monotonic() - began, 1), **call.spent())
+        except Exception as exc:  # noqa: BLE001 - the Studio works without it
+            reason = _reason(exc)
+            retry = _transient(exc)
+            self._log(what="reflection", ok=False, fallback=reason, model=self.model,
+                      retry=retry, seconds=round(time.monotonic() - began, 1), **call.spent())
+            if retry:
+                self._retry_later(key)
+                return
+            entry = {"note": None, "keep": [], "change": [], "evidence": [],
+                     "model": self.model, "reason": reason}
+        finally:
+            with self._lock:
+                self._running.difference_update({key, "reflection"})
+        self._store_reflection(day, entry)
+
+    def _store_reflection(self, day: date, entry: Mapping[str, Any]) -> None:
+        """Append the day's reflection once (a second writer the same day keeps the first)."""
+        path = self.reflections_path
+        if path is None:
+            return
+        with self._lock:
+            if reflection_for(path, day) is not None:
+                return
+            path.parent.mkdir(parents=True, exist_ok=True)
+            line = json.dumps({"date": day.isoformat(), "at": self.clock.now().isoformat(),
+                               **entry}, ensure_ascii=False)
+            with path.open("a", encoding="utf-8") as out:
+                out.write(line + "\n")
 
 
 def director_from_env(env: Mapping[str, str] | None = None, *,
                       dotenv_path: str | Path = ".env",
                       clock: Clock | None = None) -> Director:
     """The director as configured (process env, then ``.env``): on unless
-    ``PLM_STUDIO_DIRECTOR=off``; model ``PLM_STUDIO_DIRECTOR_MODEL`` (default sonnet)."""
+    ``PLM_STUDIO_DIRECTOR=off``; model ``PLM_STUDIO_DIRECTOR_MODEL`` (default sonnet);
+    daily cap ``PLM_STUDIO_DIRECTOR_DAILY_CAP`` (default 40); log, cache and reflections
+    under ``data/director/`` unless their variables name other files."""
     process = os.environ if env is None else env
     dotenv = load_env_file(dotenv_path)
 
@@ -966,6 +1485,12 @@ def director_from_env(env: Mapping[str, str] | None = None, *,
 
     model = value(MODEL_VAR) or DEFAULT_MODEL
     off = value(SWITCH_VAR).lower() in ("off", "0", "false", "no")
+    try:
+        cap = int(value(CAP_VAR) or DEFAULT_DAILY_CAP)
+    except ValueError:
+        cap = DEFAULT_DAILY_CAP
     return Director(runner=None if off else cli_runner(model), model=model,
                     log_path=Path(value(LOG_VAR) or DEFAULT_LOG),
-                    clock=clock or SystemClock())
+                    cache_path=Path(value(CACHE_VAR) or DEFAULT_CACHE),
+                    reflections_path=Path(value(REFLECTIONS_VAR) or DEFAULT_REFLECTIONS),
+                    daily_cap=max(0, cap), clock=clock or SystemClock())

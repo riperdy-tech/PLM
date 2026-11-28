@@ -248,8 +248,7 @@ def test_a_song_whose_text_fails_a_check_keeps_the_template(tmp_path: Path) -> N
 
 
 @pytest.mark.parametrize("failure", [
-    DirectorUnavailable("timeout", "no answer in 180 s"),
-    DirectorUnavailable("claude_error", "usage limit reached"),
+    DirectorUnavailable("invalid_json", "no structured answer"),
     {"songs": "not a list"},
     {"review": "no songs at all"},
 ])
@@ -269,6 +268,34 @@ def test_when_claude_fails_every_template_text_is_kept(tmp_path: Path, failure: 
     assert entry["ok"] is False and entry["fallback"]
     studio.projects()
     assert len(runner.calls) == 1  # not asked again: the sheet stays as the owner sees it
+
+
+@pytest.mark.parametrize("failure", [
+    DirectorUnavailable("timeout", "no answer in 180 s"),
+    DirectorUnavailable("claude_error", "usage limit reached"),
+    DirectorUnavailable("claude_not_installed", "no claude on PATH"),
+])
+def test_a_transient_failure_leaves_the_record_open_and_is_asked_again(
+        tmp_path: Path, failure: Any) -> None:
+    """Plan §1.7: a usage limit or a timeout closed a song record for good."""
+    runner = FakeRunner(failure)
+    studio, music = _wired(tmp_path, runner)
+    before = (music / "trk_1.songs.json").read_text(encoding="utf-8")
+    studio.projects()
+    assert (music / "trk_1.songs.json").read_text(encoding="utf-8") == before  # still open
+    (entry,) = _log(tmp_path)
+    assert entry["ok"] is False and entry["retry"] is True and entry["calls"] == 1
+    studio.projects()
+    assert len(runner.calls) == 1  # not before the retry delay
+    studio.director.retry_seconds = 0
+    studio.director._retry_at = dict.fromkeys(studio.director._retry_at, 0.0)
+    runner.answer = _answer(["trk_1-v1", "trk_1-v2"])
+    studio.projects()
+    assert len(runner.calls) == 2
+    record = json.loads((music / "trk_1.songs.json").read_text(encoding="utf-8"))
+    assert record["written_by"] == "claude"
+    studio.projects()
+    assert len(runner.calls) == 2  # stored once
 
 
 def test_a_saved_song_is_never_rewritten(tmp_path: Path) -> None:
@@ -405,7 +432,7 @@ def _art_wired(tmp_path: Path, runner: Any) -> tuple[Any, Path]:
     _p6_job(art, OLD_PKG)  # the last video's pictures
     _p6_job(art, PKG)
     studio.store = _Store()
-    studio.store.packages = lambda experiment_id: (  # type: ignore[method-assign]
+    studio.store.packages = lambda experiment_id: (
         [{"media_package_id": PKG, "status": "awaiting_thumbnail_art"}]
         if experiment_id == "exp_1" else [])
     studio.director = _director(tmp_path, runner)
@@ -515,8 +542,21 @@ def test_a_picture_that_fails_a_check_keeps_the_template(tmp_path: Path) -> None
     assert "repeats" in job["variants"][2]["director_refused"]
 
 
+def test_a_transient_failure_leaves_the_pictures_open(tmp_path: Path) -> None:
+    runner = FakeRunner(DirectorUnavailable("timeout", "no answer in 180 s"))
+    studio, art = _art_wired(tmp_path, runner)
+    studio.director.retry_seconds = 0
+    studio.projects()
+    assert "written_by" not in json.loads((art / PKG / "job.json").read_text(encoding="utf-8"))
+    runner.answer = _art_answer()
+    studio.projects()
+    assert len(runner.calls) == 2
+    assert json.loads((art / PKG / "job.json").read_text(encoding="utf-8"))[
+        "written_by"] == "claude"
+
+
 @pytest.mark.parametrize("failure", [
-    DirectorUnavailable("timeout", "no answer in 180 s"),
+    DirectorUnavailable("invalid_json", "no structured answer"),
     {"pictures": "not a list", "review": ""},
 ])
 def test_when_claude_fails_the_template_pictures_are_kept(tmp_path: Path,
