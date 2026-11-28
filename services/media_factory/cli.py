@@ -35,6 +35,7 @@ from .storage.repositories import (
     get_render_job,
     list_catalog_albums,
 )
+from .storage.song_features import backfill_song_features
 from .texture_backfill import backfill_package_texture, backfill_packages_texture
 from .texture_inventory import inspect_brand_album_textures
 from .thumbnail_art.guide import build_prompts, load_style_guide
@@ -313,6 +314,41 @@ def cli_backfill_album_textures(
             f"{len(batch.refused)} refused; successful --apply writes remain committed",
             err=True,
         )
+        raise typer.Exit(code=2)
+
+
+@media_cli.command(name="backfill-song-features")
+def cli_backfill_song_features(
+    apply: bool = typer.Option(
+        False, "--apply/--dry-run",
+        help="Measure and store; the default dry run only counts what is missing",
+    ),
+    limit: int | None = typer.Option(
+        None, "--limit", min=1, help="Measure at most this many recordings this run",
+    ),
+) -> None:
+    """Measure every stored P4 song that has no features row yet (variety plan 1.3).
+
+    Reads each recording from the artifact store, verified by its SHA-256, and stores
+    one row per recording and extractor version. Safe to run again: only what is still
+    missing is measured. The dry run reads no audio and writes nothing.
+    """
+    store = MinioArtifactStore(load_settings())
+    clock = SystemClock()
+    try:
+        summary = backfill_song_features(platform_session_factory(), store, apply=apply,
+                                         now=clock.now, limit=limit)
+    except ValueError as exc:
+        typer.echo(f"Invalid backfill selection: {exc}", err=True)
+        raise typer.Exit(code=2) from exc
+    typer.echo(f"Recordings without features: {summary.pending}")
+    if not apply:
+        typer.echo("Dry run: nothing read or stored; rerun with --apply")
+        return
+    typer.echo(f"Stored: {len(summary.stored)}")
+    for sha256, reason in summary.refused:
+        typer.echo(f"Recording: {sha256}; refused: {reason}", err=True)
+    if summary.refused:
         raise typer.Exit(code=2)
 
 

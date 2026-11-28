@@ -213,3 +213,31 @@ def test_the_backfill_measures_each_stored_recording_once(
     assert again.pending == 1 and again.stored == []
     with factory() as session:
         assert {row.measured_by for row in _rows(session)} == {"backfill"}
+
+
+def test_the_backfill_command_dry_runs_by_default(factory: sessionmaker[Session],
+                                                  monkeypatch: pytest.MonkeyPatch) -> None:
+    from media_factory import cli
+    from plm_platform.cli import app
+    from typer.testing import CliRunner
+
+    store = InMemoryArtifactStore()
+    stored = store.put_source("a", synth_track(seconds=2))
+    with factory() as session:
+        session.execute(sa.text("INSERT INTO music.audio_artifacts VALUES "
+                                "(:u, :s, 'full_mix')"), {"u": stored.uri, "s": stored.sha256})
+        session.commit()
+    monkeypatch.setattr(cli, "load_settings", lambda: None)
+    monkeypatch.setattr(cli, "MinioArtifactStore", lambda _settings: store)
+    monkeypatch.setattr(cli, "platform_session_factory", lambda: factory)
+
+    dry = CliRunner().invoke(app, ["media", "backfill-song-features"])
+    assert dry.exit_code == 0, dry.output
+    assert "Recordings without features: 1" in dry.output and "Dry run" in dry.output
+    with factory() as session:
+        assert _rows(session) == []
+    done = CliRunner().invoke(app, ["media", "backfill-song-features", "--apply"])
+    assert done.exit_code == 0, done.output
+    assert "Stored: 1" in done.output
+    with factory() as session:
+        assert len(_rows(session)) == 1

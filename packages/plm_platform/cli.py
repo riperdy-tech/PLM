@@ -1130,6 +1130,19 @@ def media_backfill_album_textures(
     cli_backfill_album_textures(package_ids=package_ids, apply=apply)
 
 
+@media_app.command(name="backfill-song-features")
+def media_backfill_song_features(
+    apply: bool = typer.Option(
+        False, "--apply/--dry-run", help="Measure and store (default: dry run, reads nothing)",
+    ),
+    limit: int | None = typer.Option(None, "--limit", min=1, help="At most this many songs"),
+) -> None:
+    """Measure every stored song without a features row once (variety plan 1.3)."""
+    from media_factory.cli import cli_backfill_song_features
+
+    cli_backfill_song_features(apply=apply, limit=limit)
+
+
 @media_app.command(name="serve")
 def media_serve(host: str = "127.0.0.1", port: int = 8006) -> None:
     """Serve the `/media` API (P6)."""
