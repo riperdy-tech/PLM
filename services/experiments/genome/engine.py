@@ -54,6 +54,7 @@ __all__ = [
     "ALTERNATIVE_DIMENSIONS",
     "PLAYLIST_DURATION_BUCKET_UNKNOWN",
     "PLAYLIST_DURATION_OUTSIDE_POLICY",
+    "ROTATED_PACKAGING",
     "TEMPLATES_PATH",
     "CreativeLatitudeEnvelope",
     "GenomeEngine",
@@ -679,9 +680,15 @@ def brief_playlist_duration(
     return lib.playlist_duration_or_policy(bucket)
 
 
+ROTATED_PACKAGING: Final[tuple[str, ...]] = ("visual_motion_profile", "thumbnail_family",
+                                      "title_archetype")
+"""Genome dimensions a manual-supply design rotates from history (plan §1.5)."""
+
+
 def build_genome_from_directive(
     directive: AdaptedDirective, *, library: TemplateLibrary | None = None,
     recent_subgenres: tuple[str, ...] = (), recent_visual_worlds: tuple[str, ...] = (),
+    recent_packaging: Mapping[str, tuple[str, ...]] | None = None,
 ) -> ContentGenome:
     """Build the base genome: the brief's template (:func:`brief_template`: the sub-style's,
     else the genre's), overridden where the brief is explicit.
@@ -696,6 +703,12 @@ def build_genome_from_directive(
     world keeps the template's unless it is in ``recent_visual_worlds`` (newest first);
     then a fresh one of the template's alternatives is taken (:func:`choose_fresh`), so
     consecutive videos do not share a visual world (growth spec, 2026-11-03).
+
+    ``recent_packaging`` (manual supply, variety plan 2026-11-28 §1.5): the motion
+    profile, thumbnail family and title archetype of the latest videos, newest first, by
+    dimension. P3 then designs only the control package, so these were the template's on
+    every video; each is taken least recently used from the template's alternatives
+    (:func:`choose_fresh`). ``None``: the template's.
     """
     lib = library or default_template_library()
     brief = directive.brief
@@ -723,6 +736,11 @@ def build_genome_from_directive(
     elif base.visual_world in recent_visual_worlds:
         updates["visual_world"] = choose_fresh(
             worlds, f"{directive.directive_id}:visual_world", recent_visual_worlds)
+    if recent_packaging is not None:
+        for dimension in ROTATED_PACKAGING:
+            listed = tuple(template.alternatives.get(dimension) or (getattr(base, dimension),))
+            updates[dimension] = choose_fresh(listed, f"{directive.directive_id}:{dimension}",
+                                              tuple(recent_packaging.get(dimension, ())))
     if _present(brief.get("vocal_mode")):
         token = normalize_dimension_value("vocal_mode", str(brief["vocal_mode"]))
         try:

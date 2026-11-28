@@ -532,6 +532,12 @@ function reviewStep(reviews) {
           `Sounds close to your recent video${p.sounds_like.length > 1 ? 's' : ''}: ` +
           p.sounds_like.map((v) => `"${v.title || v.media_package_id}" (${Math.round(v.similarity * 100)}% alike)`).join(', ') +
           '. Listen before approving; Replace song in Request changes can make it differ.') : null,
+        (p.looks_like || []).length ? h('p', { class: 'notice' },
+          `Thumbnail looks like your recent video${p.looks_like.length > 1 ? 's' : ''}: ` +
+          p.looks_like.map((v) => `"${v.title || v.media_package_id}"`).join(', ') +
+          '. New art in Request changes can make it differ.') : null,
+        (p.title_warnings || []).length ? h('p', { class: 'notice' },
+          `Title close to a recent one: ${p.title_warnings.join('; ')}.`) : null,
         p.status === 'ready_for_publish' ? changesPanel(r, p)
           : remakeLine((remakesNow || {})[p.media_package_id])));
     }

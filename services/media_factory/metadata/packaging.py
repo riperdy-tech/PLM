@@ -31,7 +31,7 @@ from typing import Final
 
 __all__ = ["ACTIVITIES", "DEFAULT_GENRE", "FEATURES", "FORMATS", "GENRES", "PURPOSES",
            "SCENES", "SERIES",
-           "choose_titles", "genre_for", "scene_for", "series_for"]
+           "choose_titles", "genre_for", "scene_for", "series_for", "title_skeleton"]
 
 SCENES: Final[dict[str, str]] = {
     "rainy_night_desk": "Desk by a Rainy Window at Night",
@@ -117,18 +117,43 @@ def _too_close(title: str, others: Collection[set[str]], max_difference: int) ->
     return any(len(words ^ other) <= max_difference for other in others)
 
 
+_SLOTS: Final[tuple[tuple[str, str], ...]] = tuple(sorted(
+    ((phrase.lower(), token) for token, phrases in (
+        ("{genre}", (*GENRES.values(), DEFAULT_GENRE)), ("{p}", PURPOSES),
+        ("{f}", FEATURES), ("{a}", ACTIVITIES)) for phrase in phrases),
+    key=lambda slot: -len(slot[0])))
+_LENGTH: Final = re.compile(r"\b\d+\s*(?:hours?|hrs?|minutes?|mins?)\b(?:\s*\d+\s*(?:minutes?|mins?)\b)?")
+_SKELETON_TOKEN: Final = re.compile(r"\{[a-z]+\}|[^\W_]+")
+
+
+def title_skeleton(title: str) -> str:
+    """The title's format: lower case, its genre, length, activity, purpose and feature
+    words replaced by their slot (``{genre}``, ``{length}``, ``{a}``, ``{p}``, ``{f}``),
+    punctuation dropped. Two fills of one :data:`FORMATS` entry share a skeleton
+    (variety plan 2026-11-28 §1.4)."""
+    text = _LENGTH.sub(" {length} ", title.lower())
+    for phrase, token in _SLOTS:
+        text = re.sub(rf"(?<![\w{{]){re.escape(phrase)}(?![\w}}])", f" {token} ", text)
+    return " ".join(_SKELETON_TOKEN.findall(text))
+
+
 def choose_titles(*, genre: str, length: str, seed: str, recent_titles: Collection[str] = (),
-                  count: int = 3, max_difference: int = 2) -> list[str]:
+                  count: int = 3, max_difference: int = 2,
+                  recent_skeletons: Collection[str] = ()) -> list[str]:
     """``count`` titles in different formats, none within ``max_difference`` words of a
-    recent title or of each other (the variation check's template-fill rule); the formats
-    and activities are tried in an order varied by ``seed``. Fewer when nothing else fits
-    (the variation check then refuses the package, loudly)."""
+    recent title or of each other (the variation check's template-fill rule) and none in
+    a format of ``recent_skeletons`` (:func:`title_skeleton` of the latest published
+    titles); the formats and activities are tried in an order varied by ``seed``. Fewer
+    when nothing else fits (the variation check then refuses the package, loudly)."""
     taken = [set(_WORD.findall(t.lower())) for t in recent_titles]
     fills = [{"a": a, "b": b, "p": p, "f": f}
              for a, b in itertools.permutations(ACTIVITIES, 2)
              for p in PURPOSES for f in FEATURES]
     chosen: list[str] = []
     for fmt in _seeded(FORMATS, f"{seed}:format"):
+        if title_skeleton(fmt.format(genre=genre, length=length, **fills[0])) in set(
+                recent_skeletons):
+            continue
         for fill in sorted(fills, key=lambda x: hashlib.sha256(
                 f"{seed}:{fmt}:{sorted(x.items())}".encode()).digest()):
             title = fmt.format(genre=genre, length=length, **fill)

@@ -7,7 +7,8 @@ need no new render, and one that does:
   publishes), description or tags (of every candidate), or a different thumbnail put
   first (P7 offers the first one; refused for the owner's art, whose first image is the
   video's picture: re-pick through :func:`reopen_art`). An edited title is also stored as
-  the package's variation title. The description must keep every chapter timestamp,
+  the package's variation title, with ``title_warnings``: why it is too like a recent
+  video's title (checked like P6's own, shown in the Studio, never refused). The description must keep every chapter timestamp,
   since the chapters are read from it. The translations keep their own text.
 * :func:`reopen_art`: new art. The package goes back to ``awaiting_thumbnail_art``
   and forgets its imported art, so the owner's next import (which also renders the
@@ -22,11 +23,13 @@ from __future__ import annotations
 import re
 from datetime import datetime
 
+from plm_platform.channel_memory import configured_windows, load_channel_memory
 from sqlalchemy.orm import Session
 
 from .domain.enums import PackageStatus
 from .domain.models import MediaPackage
 from .errors import MediaAssemblyError
+from .playlist.variation import history_from_memory, title_conflicts, variation_policy
 from .storage.repositories import (
     get_media_package_by_id,
     reopen_media_package_art,
@@ -71,6 +74,16 @@ def _check_description(pkg: MediaPackage, description: str) -> None:
             "chapters_missing",
             f"the description lost the chapter line(s) starting {', '.join(missing)}; "
             "each chapter needs its own line beginning with its timestamp")
+
+
+def _title_warnings(session: Session, pkg: MediaPackage, title: str) -> list[str]:
+    """Why an edited title is too like a recent video's (channel memory, this package
+    and its release left out)."""
+    rows = load_channel_memory(session, brand_id=pkg.brand_id)
+    history = [a for a in history_from_memory(rows)
+               if a.media_package_id != pkg.media_package_id]
+    return title_conflicts(title, history, current_release_manifest_id=pkg.release_manifest_id,
+                           policy=variation_policy(configured_windows()))
 
 
 def edit_presentation(session: Session, package_id: str, *, title: str | None = None,
@@ -120,8 +133,11 @@ def edit_presentation(session: Session, package_id: str, *, title: str | None = 
     if title is not None and isinstance(variation, dict) and variation.get("titles"):
         # The upload-variation check of later packages compares the titles stored here:
         # keep the one that is published (the first candidate's), not P6's first draft.
+        # The edit is checked like P6's own titles, but only warns: the owner keeps the
+        # last word on the title (variety plan 2026-11-28 §1.4).
         variation = {**variation, "concept": title,
-                     "titles": [title, *list(variation["titles"])[1:]]}
+                     "titles": [title, *list(variation["titles"])[1:]],
+                     "title_warnings": _title_warnings(session, pkg, title)}
         render_report = {**pkg.render_report, "variation": variation}
     if not update_media_package_presentation(
             session, package_id, metadata_candidates=candidates, thumbnails=thumbnails,

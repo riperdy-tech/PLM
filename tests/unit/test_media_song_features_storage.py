@@ -52,7 +52,7 @@ def _revision() -> Any:
 def test_the_migration_creates_only_the_features_table_and_drops_it_on_downgrade() -> None:
     script = _revision()
     assert script.revision == "0044c_song_audio_features"
-    assert script.down_revision == "0043_youtube_localizations"
+    assert script.down_revision == "0044b_video_performance"
     for step, expected in (("upgrade", "CREATE TABLE media.song_audio_features"),
                            ("downgrade", "DROP TABLE media.song_audio_features")):
         output = io.StringIO()

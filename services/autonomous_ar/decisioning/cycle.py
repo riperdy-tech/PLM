@@ -16,6 +16,12 @@ from typing import Any
 from uuid import UUID
 
 from plm_contracts import AllocationType, ChannelActivationState
+from plm_platform.channel_memory import (
+    MemoryWindows,
+    configured_windows,
+    load_channel_memory,
+    recent_values,
+)
 from plm_platform.clock import stable_seed
 from plm_platform.decision_log import DecisionRecord, allocation_decision_key, record_decision
 
@@ -146,10 +152,15 @@ P1_SCORE_SCALE: float = 100.0
 """P1's opportunity score is a 0-100 weighted percentile; a regime shift is a move of a
 share of that range (§28), never a ratio of two percentiles."""
 
-SUBGENRE_MEMORY: int = 2
-"""How many of the brand's latest autonomous picks name sub-styles the next pick avoids
-(owner 2026-11-09: videos must not sound alike from one to the next). Arm cooldowns alone
-did not do it: several arms share a sub-style, so P2 kept picking future garage."""
+def recent_channel_subgenres(session: Any, *, brand_id: str, now: datetime,
+                             windows: MemoryWindows | None = None) -> set[str]:
+    """The sub-styles of the brand's last ``windows.subgenre`` videos in channel memory
+    (uploads and runs still in flight, never a cancelled run; variety plan 2026-11-28
+    §1.1). Owner 2026-11-09: videos must not sound alike from one to the next; arm
+    cooldowns alone did not do it, several arms share a sub-style."""
+    window = (windows or configured_windows()).subgenre
+    rows = load_channel_memory(session, brand_id=brand_id, as_of=now)
+    return set(recent_values(rows, "subgenre", window))
 
 
 def _subgenre_of(arm: ContentArm | None) -> str | None:
@@ -163,7 +174,7 @@ def _apply_subgenre_rules(session: Any, request: CycleRequest, arms: dict[str, C
                           warnings: list[str], *, now: datetime,
                           cooling: frozenset[str] = frozenset()) -> None:
     """Narrow ``eligible_ids`` in place: to the owner's chosen sub-style, or else away
-    from the sub-styles of the brand's last :data:`SUBGENRE_MEMORY` autonomous picks
+    from the sub-styles of the brand's latest videos (:func:`recent_channel_subgenres`)
     (kept when nothing else is eligible). Every narrowing is a cycle warning.
 
     ``cooling`` are arms only the cooldown kept out: when no other arm has the owner's
@@ -181,8 +192,7 @@ def _apply_subgenre_rules(session: Any, request: CycleRequest, arms: dict[str, C
         return
     if activation is not ChannelActivationState.AUTONOMOUS:
         return
-    recent = {s for s in repositories.recent_directive_subgenres(
-        session, brand_id=request.brand_id, limit=SUBGENRE_MEMORY, now=now) if s}
+    recent = recent_channel_subgenres(session, brand_id=request.brand_id, now=now)
     recent.update(s for s in request.avoid_subgenres if s)
     if not recent:
         return

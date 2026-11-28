@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Collection
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
@@ -114,6 +115,19 @@ def _apply_genome_delta(base: ContentGenome, delta: dict[str, Any]) -> ContentGe
     return ContentGenome.model_validate(dumped)
 
 
+def video_concept(genome: ContentGenome, scene: str | None) -> str:
+    """The video's concept from its sub-style, visual world and first song's scene, e.g.
+    ``Future garage focus · rainy night desk · late night desk glow`` (variety plan
+    2026-11-28 §1.5: it was ``{mood} {genre} for {use_case}`` for every focus video). It
+    is the title spec's pattern with nothing left to fill, so the pipeline sends it to P6
+    as the playlist concept unchanged."""
+    style = (genome.subgenre or genome.genre).replace("_", " ").capitalize()
+    parts = [style, genome.visual_world.replace("_", " ")]
+    if scene:
+        parts.append(str(scene))
+    return " · ".join(parts).replace("{", "").replace("}", "")[:128]
+
+
 def materialize_package(
     experiment: Experiment,
     treatment: Treatment,
@@ -124,6 +138,7 @@ def materialize_package(
     supply_policy: SupplyPolicy | None = None,
     candidate_target: int = 2,
     track_duration_range: DurationRangeSeconds | None = None,
+    recent_arrangements: Collection[tuple[str, str, str]] = (),
     created_at: datetime,
 ) -> ContentPackage:
     """Compile a validated experiment's treatment into an immutable ContentPackage.
@@ -136,7 +151,10 @@ def materialize_package(
     length brought inside that range when the genome's target lies outside it. The track count is not a parameter: it is planned
     from the genome's declared playlist range and the planned track length
     (:func:`.supply.plan_supply`), and the budget is split over every spec the package
-    may ever hold, extensions included.
+    may ever hold, extensions included. ``recent_arrangements`` are the (lead, texture,
+    energy shape) of the songs of the sub-style's recent videos (channel memory), which
+    the tracks avoid (:func:`.arrangements.arrangement_direction`). The title spec carries
+    the video's concept (:func:`video_concept`).
     """
     if experiment.status not in MATERIALIZABLE_STATUSES:
         raise ExperimentStateError(
@@ -200,6 +218,7 @@ def materialize_package(
         direction = arrangement_direction(
             pkg_id, i, effective_genome.instrumentation_profile, genre=effective_genome.genre,
             subgenre=effective_genome.subgenre, held=held, moods=effective_genome.mood,
+            avoid=recent_arrangements,
         )
         direction["held"] = held
         # the range rides on the arrangement so a top-up varies its tempo the same way
@@ -298,7 +317,10 @@ def materialize_package(
         title_spec_id=ttl_id,
         experiment_id=experiment.experiment_id,
         title_archetype=effective_genome.title_archetype,
-        formatting_pattern="{mood} {genre} for {use_case}",
+        formatting_pattern=video_concept(
+            effective_genome,
+            track_specs[0].creative_latitude["track_arrangement"].get("scene")
+            if track_specs else None),
         character_limit=70,
     )
 
@@ -376,11 +398,20 @@ def extend_package(
     tempo = (BpmRange(min_bpm=span[0], max_bpm=span[1], target_bpm=span[2])
              if isinstance(span, list) and len(span) == 4 else None)
 
+    # The package's songs as stored (they may have moved off the plain rotation to avoid
+    # recent videos): a top-up never repeats one of them.
+    stored: set[tuple[str, str, str]] = set()
+    for spec in package.track_specs:
+        arrangement = spec.creative_latitude.get("track_arrangement") or {}
+        combo = tuple(arrangement.get(k) for k in ("lead_instrument", "texture", "energy_shape"))
+        if all(isinstance(part, str) for part in combo):
+            stored.add((str(combo[0]), str(combo[1]), str(combo[2])))
+
     def extension_spec(j: int) -> TrackSpec:
         position = len(package.track_specs) + used + j
         direction = arrangement_direction(
             package.package_id, position, base, genre=genre,
-            subgenre=subgenre, held=held, moods=album_moods)
+            subgenre=subgenre, held=held, moods=album_moods, avoid=stored)
         direction["held"] = held
         if tempo is not None:
             direction["bpm_range"] = list(span)

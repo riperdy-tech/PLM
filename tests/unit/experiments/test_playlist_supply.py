@@ -12,6 +12,7 @@ from __future__ import annotations
 import copy
 import json
 import math
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -411,14 +412,24 @@ def test_same_key_with_a_different_request_is_409() -> None:
 
 
 def test_consecutive_videos_of_a_genre_never_share_a_visual_world() -> None:
-    """Growth spec 2026-11-03 (variation): P3 reads the genre's recent visual worlds from
-    its own store, so two videos of the same sub-style in a row get different worlds."""
-    client = _client()
+    """Growth spec 2026-11-03 (variation): P3 reads the brand's recent visual worlds from
+    channel memory, so two videos of the same sub-style in a row get different worlds."""
+    from tests.support.channel_memory_db import create_memory_engine, insert_row
+
+    settings = load_experiments_settings(platform=load_settings(env=dict(ENV_WITH_TOKEN)))
+    engine = create_memory_engine()
+    client = TestClient(create_app(session_factory=sessionmaker(bind=engine),
+                                   settings=settings))
     worlds = []
     for n in range(3):
         directive = _directive(use_case=["study_focus"], vocal_mode="instrumental",
                                subgenre="future_garage_focus", genre="focus_electronic")
         directive["directive_id"] = f"dir_visual_{n}"
+        with engine.begin() as conn:  # the run the pipeline started for this directive
+            at = datetime(2026, 11, 1, n, tzinfo=UTC)
+            insert_row(conn, "ops", "pipeline_runs", workflow_id=f"wf-{n}",
+                       directive_id=directive["directive_id"], brand_id="longform_signal",
+                       state="RESEARCHED", last_sequence=1, created_at=at, updated_at=at)
         directive["brief"].pop("visual_world", None)  # P3 chooses the world
         created = client.post("/experiments/v1/experiments", headers=HEADERS,
                               json={"directive": directive, "seed": 7})

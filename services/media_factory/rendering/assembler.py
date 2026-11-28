@@ -50,6 +50,7 @@ from ..domain.models import (
 )
 from ..metadata.chapters import require_valid_chapters
 from ..metadata.compiler import compile_metadata_and_chapters
+from ..metadata.packaging import title_skeleton
 from ..playlist.assembler import assemble_playlist, check_clearance
 from ..playlist.catalog import (
     CatalogAlbum,
@@ -61,7 +62,9 @@ from ..playlist.sequencer import DEFAULT_SEQUENCING_POLICY, SequencingPolicy
 from ..playlist.sound_variance import PastVideo, check_sound_variance, nearest_past_songs
 from ..playlist.variation import (
     DEFAULT_VARIATION_POLICY,
+    VariationPolicy,
     check_upload_variation,
+    published_title,
     variation_fingerprint,
 )
 from ..visuals.planner import BrandProfile, plan_visual_session
@@ -145,6 +148,8 @@ def assemble_media_package(
     catalog_albums: Sequence[CatalogAlbum] | None = None,
     catalog_loader: Callable[[], Sequence[CatalogAlbum]] | None = None,
     song_history_loader: Callable[[], Sequence[PastVideo] | None] | None = None,
+    variation_loader: Callable[[], Sequence[CatalogAlbum]] | None = None,
+    variation_policy: VariationPolicy = DEFAULT_VARIATION_POLICY,
     before_render: Callable[[str, str, str], str] | None = None,
     render_attempt: int = 1,
     session_compilation: bool = False,
@@ -166,6 +171,9 @@ def assemble_media_package(
     stored video background is the package's one placeholder thumbnail, as C6 needs one.
     ``song_history_loader`` gives the songs of the brand's last uploaded videos for the
     song-level sound warning (``None`` from it: the history could not be read).
+    ``variation_loader`` gives the upload variation check its history (the service:
+    channel memory, the brand's uploads and runs in flight); without it the catalog's
+    packages are compared, as before.
     """
     profile = (render_profile_name if isinstance(render_profile_name, RenderProfile)
                else render_profile(render_profile_name))
@@ -274,31 +282,40 @@ def assemble_media_package(
                          else "unavailable" if past_songs is None else "complete"),
         }
     # Packaging must not feel like the brand's last uploads (growth spec, rank 1): no
-    # title may be a template fill of a recent one (the chapters above are the same).
+    # title may be a template fill of a recent one (the chapters above are the same),
+    # nor repeat the format of a recent published title (variety plan 2026-11-28 §1.4).
     # A re-render of this release keeps its own titles.
     # The same packages the check compares: the last ``window`` that recorded titles.
-    compared = [album for album in (recorded or ())
+    history = (variation_loader() if variation_loader is not None
+               else recorded if recorded is not None else None)
+    compared = [album for album in (history or ())
                 if isinstance(album.variation, dict)
-                and album.release_manifest_id != rel_id][:DEFAULT_VARIATION_POLICY.window]
+                and album.release_manifest_id != rel_id][:variation_policy.window]
     recent_titles = [title for album in compared
-                     for title in (album.variation or {}).get("titles") or ()
+                     for title in [*((album.variation or {}).get("titles") or ()),
+                                   published_title(album.variation or {})]
                      if isinstance(title, str)]
+    recent_skeletons = {title_skeleton(shown) for album in
+                        compared[:variation_policy.title_skeleton_window]
+                        if (shown := published_title(album.variation or {}))}
     meta_res = compile_metadata_and_chapters(
         tracks=tracks, brand_name=brand_profile.brand_name, playlist_concept=playlist_concept,
         ai_disclosure_required=True, visual_world=visual_profile, subgenre=subgenre,
-        seed=package_id, recent_titles=recent_titles)
+        seed=package_id, recent_titles=recent_titles, recent_skeletons=recent_skeletons)
     # The concept compared with recent packages is the first title (the scene alone
     # repeats whenever a world comes back).
     variation = variation_fingerprint(
         concept=str(meta_res.metadata_candidates[0]["title"]), visual_world=visual_profile,
         experiment_id=lineage.experiment_id,
-        titles=[str(c["title"]) for c in meta_res.metadata_candidates])
+        titles=[str(c["title"]) for c in meta_res.metadata_candidates],
+        policy=variation_policy)
     variation["hooks"] = list(meta_res.hooks)
+    variation["playlist_concept"] = playlist_concept  # P3's concept (plan §1.5)
     variation_report = {
         **variation,
         **check_upload_variation(variation, current_release_manifest_id=rel_id,
-                                 history=recorded if recorded is not None else ()),
-        "coverage": "complete" if recorded is not None else "not_configured",
+                                 history=history or (), policy=variation_policy),
+        "coverage": "complete" if history is not None else "not_configured",
     }
 
     # 6. Visual plan and render.

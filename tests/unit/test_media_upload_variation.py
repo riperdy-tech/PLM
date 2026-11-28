@@ -37,7 +37,7 @@ def test_a_package_unlike_the_recent_ones_passes_and_reports_its_scope() -> None
     report = check_upload_variation(
         _current(), current_release_manifest_id="rel_new",
         history=[*HISTORY, CatalogAlbum("pkg_old", "rel_old", None)])
-    assert report == {"policy_version": "upload-variation-v1", "compared_packages": 4,
+    assert report == {"policy_version": "upload-variation-v2", "compared_packages": 4,
                       "unfingerprinted_packages": 1}
 
 
@@ -55,13 +55,15 @@ def test_a_repeated_concept_world_or_template_title_is_refused(
 
 
 def test_windows_bound_what_is_compared() -> None:
-    """A world comes back after three other uploads; a concept after ten; a re-render
-    of the same release is not an earlier upload."""
-    world = _current(world="minimal_desk_monolith")  # fourth newest
-    check_upload_variation(world, current_release_manifest_id="rel_new", history=HISTORY)
-    eleven = [*(_album(n, f"Concept {chr(65 + n)}", f"world_{n}") for n in range(10)),
-              _album(99, "Blueprint Hours", "world_99")]
-    check_upload_variation(_current(), current_release_manifest_id="rel_new", history=eleven)
+    """A world comes back after five other videos; a concept after twenty (channel
+    memory's windows); a re-render of the same release is not an earlier upload."""
+    six = [_album(5, "Fifth Concept", "world_5"), _album(6, "Sixth Concept", "world_6"),
+           *HISTORY]
+    world = _current(world="minimal_desk_monolith")  # sixth newest
+    check_upload_variation(world, current_release_manifest_id="rel_new", history=six)
+    many = [*(_album(n, f"Concept {chr(65 + n)} {chr(75 + n)}", f"world_{n}")
+              for n in range(20)), _album(99, "Blueprint Hours", "world_99")]
+    check_upload_variation(_current(), current_release_manifest_id="rel_new", history=many)
     same = [_album(1, "Blueprint Hours", "blueprint_hall", release="rel_new")]
     check_upload_variation(_current(), current_release_manifest_id="rel_new", history=same)
 
@@ -96,8 +98,9 @@ def test_p6_stores_the_fingerprint_and_refuses_a_repeated_concept_over_http() ->
     from plm_platform.clock import FixedClock
     from plm_platform.config import load_settings
 
+    from tests.support.channel_memory_db import create_memory_engine, insert_row
     from tests.support.media_backend import InMemoryArtifactStore, StandInToolchain, backend_for
-    from tests.support.media_db import create_media_engine, media_session
+    from tests.support.media_db import media_session
     from tests.unit.test_media_api import MINIMAL_ENV
     from tests.unit.test_media_session_compilation import (
         HEADERS,
@@ -112,7 +115,7 @@ def test_p6_stores_the_fingerprint_and_refuses_a_repeated_concept_over_http() ->
                                     {"bpm": 88.0, "tonic": 9, "minor": True}])
     second = _album(store, "second", [{"bpm": 100.0, "tonic": 2}, {"bpm": 98.0, "tonic": 4},
                                       {"bpm": 102.0, "tonic": 11, "minor": True}])
-    engine = create_media_engine(static_pool=True)
+    engine = create_memory_engine()  # P6 compares with channel memory (plan 2026-11-28)
     client = TestClient(create_app(
         session_factory=lambda: media_session(engine),
         settings=MediaFactorySettings(platform=load_settings(
@@ -128,6 +131,15 @@ def test_p6_stores_the_fingerprint_and_refuses_a_repeated_concept_over_http() ->
     # The concept is the first title (function and genre first), not P3's raw pattern.
     assert stored["concept"] == stored["titles"][0] != "Night Desk"
     assert stored["compared_packages"] == 0 and stored["coverage"] == "complete"
+    assert stored["playlist_concept"] == "Night Desk"
+    with engine.begin() as conn:  # P7 published it: now a video of the channel
+        package = made.json()
+        insert_row(conn, "youtube", "publication_records", publication_record_id="pub_1",
+                   youtube_video_id="yt_1", media_package_id=package["media_package_id"],
+                   release_manifest_id=package["release_manifest_id"],
+                   experiment_id=stored["experiment_id"],
+                   production_directive_id="dir_1", title=stored["titles"][0],
+                   published_at=NOW, created_at=NOW, updated_at=NOW)
 
     # The same P3 concept again: P6 still gives the next upload titles of its own, so
     # nothing repeats; a world one of the last three used is refused.

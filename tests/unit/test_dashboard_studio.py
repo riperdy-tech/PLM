@@ -738,7 +738,7 @@ def test_start_offers_the_styles_p2_can_pick_and_passes_the_owner_choice(
 
     asyncio.run(studio.start_run("flow_music", "minimal_pulse"))
     asyncio.run(studio.start_run("flow_music"))
-    # The owner's choice goes as is; "let P2 pick" avoids the last two videos' styles.
+    # The owner's choice goes as is; "let P2 pick" avoids the last three videos' styles.
     assert calls == [("flow_music_manual", "minimal_pulse", ()),
                      ("flow_music_manual", None,
                       ("future_garage_focus", "deep_work_chillstep"))]
@@ -781,6 +781,70 @@ def test_the_review_shows_a_song_that_sounds_like_one_in_a_recent_video(
     assert review["packages"][0]["sounds_like"] == [{
         "media_package_id": "mpkg_old", "title": "Late Desk", "similarity": 0.97,
         "song_id": "cand_3", "near_song_id": "cand_x"}]
+
+
+def _picture(kind: str) -> bytes:
+    import io
+
+    from PIL import Image
+
+    image = Image.new("RGB", (160, 90))
+    for x in range(160):
+        for y in range(90):
+            value = (x * 255 // 159) if kind == "ramp" else (255 - x * 255 // 159)
+            image.putpixel((x, y), (value, value, value))
+    out = io.BytesIO()
+    image.save(out, format="PNG")
+    return out.getvalue()
+
+
+def test_the_review_warns_of_a_thumbnail_and_title_like_recent_videos(
+        tmp_path: Path) -> None:
+    """Variety plan 2026-11-28 §1.4: the thumbnail's perceptual hash against the last
+    videos' thumbnails, and the edited title's warnings from P6, shown at the review."""
+    from plm_platform.channel_memory import MemoryWindows, VideoMemory
+
+    studio, _ = _studio(tmp_path, [APPROVAL], status="ready_for_publish")
+    base = studio.package
+    pictures = {"c_new": _picture("ramp"), "c_same": _picture("ramp"),
+                "c_other": _picture("reverse")}
+    studio.media = lambda uri, checksum: pictures[checksum]
+    studio.package = lambda pid: {**base(pid), "thumbnails": [
+        {"id": "art_a", "uri": "s3://b/new", "checksum": "c_new"}],
+        "render_report": {"variation": {"title_warnings": ["the title 'x' repeats ..."]}}}
+
+    def video(n: int, checksum: str) -> VideoMemory:
+        return VideoMemory(state="uploaded", brand_id="b", at=NOW, media_package_id=f"mp_{n}",
+                           youtube_video_id=f"yt_{n}", title=f"Video {n}",
+                           thumbnail=(f"s3://b/{n}", checksum))
+
+    studio.memory = lambda: (video(1, "c_other"), video(2, "c_same"), video(3, "c_same"))
+    studio.windows = MemoryWindows(world=2)
+    (review,) = studio.overview()["reviews"]
+    package = review["packages"][0]
+    assert [v["media_package_id"] for v in package["looks_like"]] == ["mp_2"]
+    assert package["looks_like"][0]["distance"] == 0
+    assert package["title_warnings"] == ["the title 'x' repeats ..."]
+    studio.memory = None
+    (review,) = studio.overview()["reviews"]
+    assert review["packages"][0]["looks_like"] == []
+
+
+def test_the_start_cards_recent_styles_come_from_channel_memory() -> None:
+    from plm_platform.channel_memory import load_channel_memory
+    from plm_platform.dashboard.studio import recent_styles
+
+    from tests.support.channel_memory_db import create_memory_engine, seed_in_flight, seed_upload
+
+    engine = create_memory_engine()
+    with engine.begin() as conn:
+        seed_upload(conn, 1, subgenre="minimal_pulse")
+        seed_in_flight(conn, 2, state="CANCELLED", subgenre="organic_electronic")
+        seed_in_flight(conn, 3, subgenre="downtempo_synth")
+        rows = load_channel_memory(conn, brand_id="brand_a")
+    assert [(r["subgenre"], r["state"]) for r in recent_styles(rows, 5)] == [
+        ("downtempo_synth", "in_flight"), ("minimal_pulse", "uploaded")]
+    assert len(recent_styles(rows, 1)) == 1
 
 
 def test_a_suno_song_splits_into_its_styles_and_exclude_boxes() -> None:

@@ -422,20 +422,22 @@ def update_render_job_status(
 
 # 7. Media Packages
 def list_catalog_albums(
-    session: Session, brand_id: str, *, max_packages: int = 100,
+    session: Session, brand_id: str, *, page_size: int = 100,
     include_awaiting_art: bool = True,
 ) -> tuple[CatalogAlbum, ...]:
-    """Load prior ready/published/awaiting-art album fingerprint evidence, or hold on
-    truncation.
+    """Load every prior ready/published/awaiting-art album's fingerprint evidence,
+    newest first.
 
     Includes all releases for a brand (caller ignores same-release render
-    profiles). The limit is a safety ceiling, not an incomplete silent sample.
+    profiles), read ``page_size`` packages at a time: the scope is complete, never a
+    sample (plan 2026-11-28 §1.7; it used to refuse beyond 100 packages with
+    ``album_catalog_scope_incomplete``).
     ``include_awaiting_art=False`` leaves out packages still waiting for the owner's art
     (a session compilation reuses released tracks only); the near-copy and variation
     history keeps them.
     """
-    if not brand_id or max_packages < 1:
-        raise ValueError("brand_id and positive max_packages required")
+    if not brand_id or page_size < 1:
+        raise ValueError("brand_id and positive page_size required")
     statement = (
         select(
             media_packages_table.c.media_package_id,
@@ -455,16 +457,16 @@ def list_catalog_albums(
             *((PackageStatus.AWAITING_THUMBNAIL_ART.value,) if include_awaiting_art else ()),
         )))
         .order_by(media_packages_table.c.created_at.desc(), media_packages_table.c.id.desc())
-        .limit(max_packages + 1)
     )
-    rows = session.execute(statement).mappings().all()
-    if len(rows) > max_packages:
-        raise MediaAssemblyError(
-            "album_catalog_scope_incomplete",
-            f"brand {brand_id!r} has more than {max_packages} recorded albums; "
-            "catalog comparison scope cannot be proven complete",
-            ["catalog"],
-        )
+    rows: list[Any] = []
+    # Newest first: a package stored between two pages moves the rest down, so a row may
+    # be read twice (harmless to compare) but none is skipped.
+    while True:
+        page = session.execute(
+            statement.limit(page_size).offset(len(rows))).mappings().all()
+        rows.extend(page)
+        if len(page) < page_size:
+            break
     albums: list[CatalogAlbum] = []
     for row in rows:
         try:

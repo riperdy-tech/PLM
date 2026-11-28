@@ -36,6 +36,11 @@ listening/embedding QA remains necessary.
   (lead, texture, energy shape) combination. Each sub-style has wider lead, bass, drum,
   pad, production and texture sets of its own, so videos of different sub-styles (P3
   picks a fresh one per video) share no texture. P4 opens the prompt with this character.
+* **Across videos (v10, variety plan 2026-11-28 §1.4).** Two videos of one sub-style could
+  share song characters, since each was seeded on its own. A package now also avoids the
+  (lead, texture, energy shape) combinations of the sub-style's recent videos (channel
+  memory, ``avoid``), still deterministic given that history; when every pair of a lead
+  is taken, only the package's own rule applies.
 """
 from __future__ import annotations
 
@@ -43,7 +48,7 @@ import hashlib
 from collections.abc import Collection, Sequence
 from typing import Any, Final
 
-ARRANGEMENT_VERSION: Final[str] = "p3-album-contrast-v9"
+ARRANGEMENT_VERSION: Final[str] = "p3-album-contrast-v10"
 _PATTERNS: Final[tuple[tuple[str, str, str, str], ...]] = (
     ("syncopated offbeat accents", "short ascending question phrases", "sparse sustained voicings", "minimal opening, gradual layers"),
     ("straight laid-back pulse", "long descending legato lines", "moving inner voices", "melody-first opening, sparse ending"),
@@ -407,11 +412,11 @@ def _pick(values: tuple[str, ...], dimension: str, turn: int) -> str:
     return values[_index(dimension, turn, len(values))]
 
 
-def _focus_character(palette: dict[str, tuple[str, ...]], offset: int,
-                     position: int) -> tuple[str, str]:
+def _focus_character(palette: dict[str, tuple[str, ...]], offset: int, position: int,
+                     avoid: Collection[tuple[str, str, str]] = frozenset()) -> tuple[str, str]:
     """The (texture, energy shape) of the track at ``position``: its rotation's values,
-    moved on to the next unused pair when an earlier track of the package already has
-    the same lead, texture and energy shape."""
+    moved on to the next pair whose (lead, texture, energy shape) no earlier track of the
+    package has and, when one is left, none in ``avoid`` (the recent videos' songs, v10)."""
     textures, shapes = palette["texture"], _ENERGY_SHAPES
     used: set[tuple[str, str, str]] = set()
     pair = ("", "")
@@ -420,11 +425,11 @@ def _focus_character(palette: dict[str, tuple[str, ...]], offset: int,
         lead = _pick(palette["lead"], "lead", turn)
         first_texture = _index("texture", turn, len(textures))
         first_shape = _index("energy_shape", turn, len(shapes))
-        for bump in range(len(textures) * len(shapes)):
-            pair = (textures[(first_texture + bump // len(shapes)) % len(textures)],
-                    shapes[(first_shape + bump) % len(shapes)])
-            if (lead, *pair) not in used:
-                break
+        pairs = [(textures[(first_texture + bump // len(shapes)) % len(textures)],
+                  shapes[(first_shape + bump) % len(shapes)])
+                 for bump in range(len(textures) * len(shapes))]
+        pair = next((p for p in pairs if (lead, *p) not in used and (lead, *p) not in avoid),
+                    None) or next((p for p in pairs if (lead, *p) not in used), pairs[-1])
         used.add((lead, *pair))
     return pair
 
@@ -443,7 +448,7 @@ def _focus_mood(package_id: str, position: int, moods: Sequence[str]) -> str:
 def arrangement_direction(
     package_id: str, position: int, instrumentation: Sequence[str],
     *, genre: str | None = None, subgenre: str | None = None, held: Collection[str] = (),
-    moods: Sequence[str] = (),
+    moods: Sequence[str] = (), avoid: Collection[tuple[str, str, str]] = (),
 ) -> dict[str, Any]:
     """Return reproducible, index-distinct track instructions from declared instruments.
 
@@ -453,6 +458,8 @@ def arrangement_direction(
     ``subgenre`` in :data:`_SUBGENRE_PALETTES` swaps in its instruments and is recorded.
     A focus track also gets its own character (v9): ``track_mood`` (from ``moods``, the
     video's), ``energy_shape``, ``texture`` and ``scene``, with ``album_moods``.
+    ``avoid`` are (lead, texture, energy shape) combinations a focus track does not take
+    while another pair is left (v10: the songs of the sub-style's recent videos).
     """
     if position < 0:
         raise ValueError("track position must be nonnegative")
@@ -494,7 +501,7 @@ def arrangement_direction(
         direction["album_moods"] = list(moods)
         direction["track_mood"] = _focus_mood(package_id, position, moods)
         direction["texture"], direction["energy_shape"] = _focus_character(
-            palette, offset, position)
+            palette, offset, position, frozenset(avoid))
         direction["scene"] = _pick(_SCENES, "scene", turn)
     lead = _pick(palette["lead"], "lead", turn)
     drums = _pick(palette["drums"], "drums", turn)

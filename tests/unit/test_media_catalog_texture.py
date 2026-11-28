@@ -263,9 +263,9 @@ def test_db_catalog_is_same_brand_only_and_legacy_is_visible() -> None:
         other = list_catalog_albums(session, "brand_b")
         assert len(other) == 1
         assert other[0].track_signatures is None
-        with pytest.raises(ValueError, match="positive max_packages"):
-            list_catalog_albums(session, "brand_a", max_packages=0)
-        assert len(list_catalog_albums(session, "brand_a", max_packages=1)) == 1
+        with pytest.raises(ValueError, match="positive page_size"):
+            list_catalog_albums(session, "brand_a", page_size=0)
+        assert len(list_catalog_albums(session, "brand_a", page_size=1)) == 1
 
 
 def test_db_catalog_includes_packages_waiting_for_thumbnail_art() -> None:
@@ -350,9 +350,12 @@ def test_archived_source_metadata_must_match_before_catalog_comparison(
         assert exc.value.code == "album_catalog_unmeasurable"
 
 
-def test_repo_does_not_silently_truncate_brand_history() -> None:
+def test_repo_pages_through_the_whole_brand_history() -> None:
+    """Plan 2026-11-28 §1.7: beyond 100 packages the catalog refused every run
+    (album_catalog_scope_incomplete). It now reads every package, a page at a time,
+    newest first, so the comparison scope is still complete."""
     with media_db_session() as session:
-        for i in range(2):
+        for i in range(5):
             insert_media_package(
                 session, _sample_package(
                     f"rel_{i}", "brand_a",
@@ -366,9 +369,10 @@ def test_repo_does_not_silently_truncate_brand_history() -> None:
                     tracks=[{"song_id": f"song_{i}"}],
                 ),
             )
-        with pytest.raises(MediaAssemblyError) as exc:
-            list_catalog_albums(session, "brand_a", max_packages=1)
-        assert exc.value.code == "album_catalog_scope_incomplete"
+        paged = list_catalog_albums(session, "brand_a", page_size=2)
+        assert [a.release_manifest_id for a in paged] == [
+            a.release_manifest_id for a in list_catalog_albums(session, "brand_a")]
+        assert len(paged) == 5
 
 
 def test_repo_refuses_mismatched_signature_identity_in_past_album() -> None:

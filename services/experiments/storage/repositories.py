@@ -3,12 +3,20 @@
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
 import sqlalchemy as sa
 from plm_contracts.seams.c3 import DurationRangeSeconds
+from plm_platform.channel_memory import (
+    MemoryWindows,
+    brand_for_directive,
+    configured_windows,
+    load_channel_memory,
+    recent_values,
+)
 from sqlalchemy.orm import Session
 
 from ..domain.enums import (
@@ -295,22 +303,48 @@ def list_experiments(
     return results
 
 
-def recent_subgenres(session: Session, *, genre: str, limit: int = 20) -> tuple[str, ...]:
-    """The sub-styles of the genre's latest experiments, newest first (with repeats).
+@dataclass(frozen=True, slots=True)
+class DesignHistory:
+    """What a design avoids, from channel memory (variety plan 2026-11-28 §1.1), newest
+    first: the brand's videos (uploads and runs in flight, never a cancelled run)."""
 
-    P3 picks a sub-style for a brief that names none from this, so consecutive videos
-    differ (ADR-0044, revised 2026-11-01).
-    """
-    rows = session.execute(
-        sa.select(content_genomes_table.c.subgenre)
-        .join(experiments_table,
-              experiments_table.c.base_genome_fingerprint == content_genomes_table.c.fingerprint)
-        .where(content_genomes_table.c.genre == genre,
-               content_genomes_table.c.subgenre.is_not(None))
-        .order_by(experiments_table.c.created_at.desc(), experiments_table.c.experiment_id)
-        .limit(limit)
-    ).scalars().all()
-    return tuple(str(row) for row in rows)
+    subgenres: tuple[str, ...] = ()
+    """Every remembered video's sub-style: P3 takes the least recently used one."""
+    visual_worlds: tuple[str, ...] = ()
+    """The worlds of the last ``world`` videos (P6 refuses those)."""
+    packaging: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    """Motion profile, thumbnail family and title archetype by genome dimension."""
+
+
+def design_history(session: Session, *, directive_id: str, genre: str,
+                   windows: MemoryWindows | None = None) -> DesignHistory:
+    """The channel's history for designing ``directive_id``'s video in ``genre``.
+
+    The brand is the run's (P2's directive names none); the run's own row is left out.
+    Session compilations (which P3 never designed) count with the world P6 drew."""
+    window = (windows or configured_windows()).world
+    rows = [r for r in load_channel_memory(
+        session, brand_id=brand_for_directive(session, directive_id), genre=genre)
+        if r.directive_id != directive_id]
+    return DesignHistory(
+        subgenres=recent_values(rows, "subgenre"),
+        visual_worlds=recent_values(rows, "visual_world", window),
+        packaging={"visual_motion_profile": recent_values(rows, "motion_profile"),
+                   "thumbnail_family": recent_values(rows, "thumbnail_style"),
+                   "title_archetype": recent_values(rows, "title_type")})
+
+
+def recent_arrangements(session: Session, *, brand_id: str, subgenre: str | None,
+                        experiment_id: str, windows: MemoryWindows | None = None,
+                        ) -> frozenset[tuple[str, str, str]]:
+    """The (lead, texture, energy shape) of every song of the last ``arrangement`` videos
+    of the same sub-style (channel memory; not this experiment's own)."""
+    if subgenre is None:
+        return frozenset()
+    window = (windows or configured_windows()).arrangement
+    rows = [r for r in load_channel_memory(session, brand_id=brand_id)
+            if r.subgenre == subgenre and r.experiment_id != experiment_id][:window]
+    return frozenset(song.combo for row in rows for song in row.arrangement if song.combo)
 
 
 _DESIGN_LOCK_KEY = 0x50335F44  # "P3_D": one advisory lock for experiment designs
@@ -325,69 +359,6 @@ def lock_experiment_design(session: Session) -> None:
     if session.get_bind().dialect.name == "postgresql":
         session.execute(sa.text("SELECT pg_advisory_xact_lock(:key)"),
                         {"key": _DESIGN_LOCK_KEY})
-
-
-def recent_visual_worlds(session: Session, *, genre: str, limit: int = 3) -> tuple[str, ...]:
-    """The visual worlds of the genre's latest ``limit`` experiments, newest first.
-
-    P3 moves a brief off its template's world when that world was used recently, so the
-    last three videos never share one: P6's upload variation check refuses a world reused
-    within that window (growth spec, 2026-11-03).
-    """
-    rows = session.execute(
-        sa.select(visual_specs_table.c.visual_world)
-        .join(experiments_table,
-              experiments_table.c.experiment_id == visual_specs_table.c.experiment_id)
-        .join(content_genomes_table,
-              experiments_table.c.base_genome_fingerprint == content_genomes_table.c.fingerprint)
-        .where(content_genomes_table.c.genre == genre)
-        .order_by(experiments_table.c.created_at.desc(), visual_specs_table.c.visual_spec_id)
-        .limit(limit)
-    ).scalars().all()
-    worlds = [str(row) for row in rows]
-    # The visual spec is stored at materialize, the world chosen at design: runs started
-    # together (one P2 cycle) design before either materializes, so a designed
-    # experiment's world counts from its genome (Gate R5, 2026-11-10).
-    designed = session.execute(
-        sa.select(content_genomes_table.c.dimensions_json)
-        .join(experiments_table,
-              experiments_table.c.base_genome_fingerprint == content_genomes_table.c.fingerprint)
-        .where(content_genomes_table.c.genre == genre)
-        .order_by(experiments_table.c.created_at.desc(), experiments_table.c.experiment_id)
-        .limit(limit)
-    ).scalars().all()
-    for dimensions in designed:
-        world = json.loads(dimensions or "{}").get("visual_world")
-        if isinstance(world, str) and world and world not in worlds:
-            worlds.append(world)
-    for world in recent_packaged_visual_worlds(session, limit=limit):
-        if world not in worlds:
-            worlds.append(world)
-    return tuple(worlds)
-
-
-def recent_packaged_visual_worlds(session: Session, *, limit: int = 3) -> tuple[str, ...]:
-    """The visual worlds P6 recorded for its latest ``limit`` ready or published packages,
-    newest first.
-
-    P6's upload variation check compares with its own last packages, which include videos
-    P3 never designed: a session compilation used blueprint_hall, and the next run, given
-    it again by P3, was refused (2026-11-09). P3 avoids these too, so the two checks
-    agree. A database without P6's tables (P3 deployed alone, unit tests) has none."""
-    if not sa.inspect(session.connection()).has_table("media_packages", schema="media"):
-        return ()
-    reports = session.execute(sa.text(
-        "select render_report_json from media.media_packages "
-        "where status in ('ready_for_publish', 'published') "
-        "and render_report_json like '%\"variation\"%' "
-        "order by created_at desc limit :limit"), {"limit": limit}).scalars().all()
-    worlds: list[str] = []
-    for report in reports:
-        variation = json.loads(report or "{}").get("variation")
-        world = variation.get("visual_world") if isinstance(variation, dict) else None
-        if isinstance(world, str) and world and world not in worlds:
-            worlds.append(world)
-    return tuple(worlds)
 
 
 def update_experiment_status(
