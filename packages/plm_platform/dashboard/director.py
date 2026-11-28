@@ -20,6 +20,14 @@ no tools, no session, from an empty temporary folder so no project context is lo
   ``written_by`` with model, time and review, and the sheet is re-rendered. P4 renders a
   song from its recorded ``lines``, so its later re-renders keep Claude's text. A record
   that says ``written_by`` is never written again.
+* **Thumbnail prompts (owner 2026-11-28: the three prompts repeated video to video).**
+  When a package waits for its pictures, one request per package asks Claude for A, B
+  and C's image prompts: a new scene in each variant's look (P6 chose the looks; A's is
+  the one P2 tests), fitting the video's songs, with its own phrase, unlike the recent
+  videos' pictures. Each is checked (:func:`art_problem`); the style guide's rules are
+  appended to every accepted scene. Stored once in the job's ``job.json`` (template kept
+  as ``template_prompt`` and ``template_text``) and ``PROMPTS.md``; a job with an image
+  already saved is never rewritten.
 * **Off switch.** ``PLM_STUDIO_DIRECTOR=off``. Every call is logged to
   ``data/director/log.jsonl`` (``PLM_STUDIO_DIRECTOR_LOG``).
 """
@@ -44,9 +52,10 @@ from ..clock import Clock, SystemClock
 from ..dotenv import load_env_file
 
 __all__ = [
-    "Brief", "Director", "DirectorUnavailable", "Facts", "Reply", "Song", "claude_argv",
-    "claude_command", "cli_runner", "director_from_env", "exclude_problem",
-    "parse_cli_output", "recorded_prompts", "styles_problem", "waiting_songs"]
+    "ArtBrief", "ArtVariant", "Brief", "Director", "DirectorUnavailable", "Facts", "Reply",
+    "Song", "art_job_open", "art_problem", "claude_argv", "claude_command", "cli_runner",
+    "director_from_env", "exclude_problem", "parse_cli_output", "recent_art",
+    "recorded_prompts", "styles_problem", "waiting_songs"]
 
 SWITCH_VAR: Final = "PLM_STUDIO_DIRECTOR"
 MODEL_VAR: Final = "PLM_STUDIO_DIRECTOR_MODEL"
@@ -465,6 +474,143 @@ def _store(songs: Sequence[Song], written: Mapping[str, list[str]],
             _write_atomic(sheet, "--- Song ".join(blocks))
 
 
+# -- P6's thumbnail jobs ---------------------------------------------------------------------
+
+ART_LIMIT: Final = 1800
+"""Characters of one scene and its lettering (the guide's rules are appended)."""
+RECENT_ART: Final = 4
+_ART_SUFFIXES: Final = (".png", ".jpg", ".jpeg", ".webp")
+_PHRASE: Final = re.compile(r"[A-Za-z][A-Za-z '&.!-]*")
+_CLAIM: Final = re.compile(
+    r"\b(?:hz|hertz|adhd|brain\w*|memor\w*|iq|binaural|heal\w*|cure\w*|sleep\w*|"
+    r"meditat\w*|relax\w*|stillness|slow\w*|anxiety|insomnia|dopamine)\b", re.IGNORECASE)
+"""Phrase words the guide's text policy rules out (claims; sleep or meditation reads)."""
+_BODY: Final = re.compile(r"\b(?:hands?|fingers?|selfies?|portraits?)\b", re.IGNORECASE)
+_BODY_NEGATED: Final = re.compile(
+    r"\b(?:no|without|never)\s+(?:[a-z-]+\s+){0,2}?(?:hands?|fingers?|selfies?|portraits?)"
+    r"(?:\s*(?:,|\bor\b|\band\b)\s*(?:no\s+)?(?:hands?|fingers?|faces?))*\b", re.IGNORECASE)
+_QUOTED: Final = re.compile(r"[\"“”]([^\"“”]*)[\"“”]")
+
+
+@dataclass(frozen=True, slots=True)
+class ArtVariant:
+    """One of P6's three pictures, as the template wrote it."""
+
+    letter: str
+    style_id: str
+    label: str
+    look: str
+    prompt: str
+    text: str
+    phrases: tuple[str, ...]
+    """The guide's phrases for this style (examples of the tone)."""
+
+
+@dataclass(frozen=True, slots=True)
+class ArtBrief:
+    folder: Path
+    direction: dict[str, Any]
+    variants: list[ArtVariant]
+    rules: str
+    """The guide's rules, appended to every accepted scene."""
+    recent: list[dict[str, Any]]
+
+
+def _letter(variant: Mapping[str, Any]) -> str:
+    return str(variant.get("variant_key") or "").removeprefix("art_").upper()
+
+
+def art_job_open(folder: Path) -> dict[str, Any] | None:
+    """The package's job while Claude may still write it: never written by the director
+    and no image saved in its folder yet (the owner is not working from it)."""
+    try:
+        job = json.loads((folder / "job.json").read_text(encoding="utf-8"))
+        saved = any(p.is_file() and p.suffix.lower() in _ART_SUFFIXES for p in folder.iterdir())
+    except (OSError, ValueError):
+        return None
+    if (not isinstance(job, dict) or job.get("written_by") or saved
+            or not isinstance(job.get("variants"), list)):
+        return None
+    return job
+
+
+def recent_art(inbox: Path, exclude: str, limit: int = RECENT_ART) -> list[dict[str, Any]]:
+    """The newest other jobs' pictures (style, phrase, prompt), newest first."""
+    jobs: list[tuple[float, dict[str, Any]]] = []
+    for path in inbox.glob("mpkg_*/job.json"):
+        if path.parent.name == exclude:
+            continue
+        try:
+            jobs.append((path.stat().st_mtime, json.loads(path.read_text(encoding="utf-8"))))
+        except (OSError, ValueError):
+            continue
+    out = []
+    for _, job in sorted(jobs, key=lambda j: j[0], reverse=True)[:limit]:
+        out.append({"title": job.get("title"), "pictures": [
+            {"style": v.get("style_id"), "phrase": v.get("text"),
+             "prompt": str(v.get("prompt") or "")[:700]}
+            for v in job.get("variants") or [] if isinstance(v, dict)]})
+    return out
+
+
+def art_problem(scene: str, lettering: str, phrase: str, *,
+                taken: Iterable[str] = ()) -> str | None:
+    """Why Claude's picture cannot be used, or ``None``. ``taken``: phrases already used
+    (this video's other pictures, the recent videos)."""
+    if not _PHRASE.fullmatch(phrase) or len(phrase.split()) > 3 or len(phrase) > 24:
+        return f"phrase {phrase!r} is not one to three words of letters (at most 24 characters)"
+    if phrase.casefold() in {t.casefold() for t in taken}:
+        return f"phrase {phrase!r} repeats a recent picture's phrase"
+    if _CLAIM.search(phrase):
+        return f"phrase {phrase!r} makes a claim or reads as sleep or meditation"
+    if not scene.strip() or not lettering.strip():
+        return "the scene or the lettering is empty"
+    if len(scene) + len(lettering) > ART_LIMIT:
+        return f"scene and lettering are more than {ART_LIMIT} characters"
+    if _QUOTED.search(scene) or any(q in scene for q in "\"“”"):
+        return "the scene quotes words (only the phrase may be lettered)"
+    if [q.strip() for q in _QUOTED.findall(lettering)] != [phrase]:
+        return "the lettering does not quote the phrase exactly once (and nothing else)"
+    body = _BODY.search(_BODY_NEGATED.sub(" ", scene))
+    if body:
+        return f"the scene shows a person up close ({body.group(0)!r})"
+    if _URL.search(scene) or _URL.search(lettering):
+        return "contains a URL"
+    return _artist_problem(f"{scene} {lettering}")
+
+
+def _store_art(brief: ArtBrief, written: Mapping[str, tuple[str, str]],
+               refused: Mapping[str, str], director: dict[str, Any]) -> bool:
+    """Write the job once (``written``: letter -> prompt, phrase) and its PROMPTS.md;
+    ``False`` when an image was saved or the job written in the meantime."""
+    job = art_job_open(brief.folder)
+    if job is None:
+        return False
+    md_path = brief.folder / "PROMPTS.md"
+    md = md_path.read_text(encoding="utf-8") if md_path.is_file() else None
+    for variant in job["variants"]:
+        letter = _letter(variant)
+        if letter in written:
+            prompt, phrase = written[letter]
+            if md is not None:
+                md = md.replace(
+                    f"## {letter}.png: {variant.get('style_id')} (text: \"{variant.get('text')}\")",
+                    f"## {letter}.png: {variant.get('style_id')} (text: \"{phrase}\")", 1)
+                md = md.replace(str(variant.get("prompt")), prompt, 1)
+            variant.update(template_prompt=variant.get("prompt"),
+                           template_text=variant.get("text"), prompt=prompt, text=phrase,
+                           written_by="claude")
+        else:
+            variant.update(written_by="template",
+                           director_refused=refused.get(letter, director.get("reason")))
+    job["written_by"] = "claude" if written else "template"
+    job["director"] = director
+    _write_atomic(brief.folder / "job.json", json.dumps(job, indent=1, ensure_ascii=False))
+    if md is not None:
+        _write_atomic(md_path, md)
+    return True
+
+
 # -- the requests ----------------------------------------------------------------------------
 
 SONGS_SYSTEM: Final = (
@@ -531,6 +677,58 @@ def style_schema(available: Sequence[str]) -> dict[str, Any]:
             "required": ["subgenre", "reason"]}
 
 
+ART_SYSTEM: Final = (
+    "You are the art director of a YouTube channel of instrumental deep-focus electronic "
+    "music for work. For one video you write the three image prompts (A, B, C) the owner "
+    "pastes into an image model to make its thumbnails; the one the owner picks is also "
+    "the still picture shown for the whole video. Keep each picture's given look (A's "
+    "look is the one the channel is testing), but write a new scene for it: setting, "
+    "time of day, light, palette, camera angle and main object, fitting this video's "
+    "title and songs, clearly different from its template, from the other two pictures "
+    "and from the recent videos' pictures. Every scene: a 16:9 thumbnail that reads at "
+    "phone size (one clear subject, strong light-dark contrast, bright enough when "
+    "small), minimal and uncluttered with large calm empty areas, nothing branded, no "
+    "real or famous person, no faces and no hands, at most one tiny distant figure, no "
+    "text in the scene. Write the scene as plain description without quotation marks. "
+    "The lettering is one sentence on where and how the phrase is lettered (on empty "
+    "space, typeface, colour), with the phrase in double quotes exactly once. The phrase "
+    "is one to three words, at most 24 characters, letters only, about focus or work; no "
+    "claims about brainwaves, Hz, ADHD, memory or health, no sleep, relaxation or "
+    "meditation words; the three phrases differ and none repeats a recent video's "
+    "phrase. Keep the brand palette (charcoal, graphite, warm amber, cool white) unless "
+    "the look is neon or bright by nature. Answer only with the requested JSON.")
+
+ART_SCHEMA: Final[dict[str, Any]] = {
+    "type": "object",
+    "properties": {
+        "pictures": {"type": "array", "items": {
+            "type": "object",
+            "properties": {"letter": {"type": "string"}, "scene": {"type": "string"},
+                           "lettering": {"type": "string"}, "phrase": {"type": "string"}},
+            "required": ["letter", "scene", "lettering", "phrase"]}},
+        "review": {"type": "string"}},
+    "required": ["pictures", "review"]}
+
+
+def art_prompt(brief: ArtBrief) -> str:
+    pictures = [{"letter": v.letter, "look": v.label, "template_prompt": v.prompt,
+                 "template_phrase": v.text, "example_phrases": list(v.phrases)}
+                for v in brief.variants]
+    return (
+        "Write the three pictures of this video.\n\n"
+        f"Video: {json.dumps(brief.direction, ensure_ascii=False)}\n\n"
+        "Pictures (\"template_prompt\" is what the code wrote from a fixed template, the "
+        "same for every video: write a new scene in the same look; the example phrases "
+        "only show the tone, so write phrases of your own, not these):\n"
+        f"{json.dumps(pictures, ensure_ascii=False, indent=1)}\n\n"
+        "The recent videos' pictures, newest first (look different from them, and use "
+        "none of their phrases):\n"
+        f"{json.dumps(brief.recent, ensure_ascii=False, indent=1)}\n\n"
+        "Return pictures: one entry per letter with scene, lettering and phrase; and "
+        "review: one or two sentences on how the three differ from each other and from "
+        "the recent videos.")
+
+
 def _in_thread(job: Callable[[], None]) -> None:
     threading.Thread(target=job, name="plm-director", daemon=True).start()
 
@@ -577,6 +775,14 @@ class Director:
     def write_prompts(self, key: str, prepare: Callable[[], Brief | None]) -> bool:
         """Start the one request for the video ``key`` (unless already started in this
         process); ``prepare`` runs in the background too. Returns whether it started."""
+        return self._start(key, lambda: self._write_job(key, prepare))
+
+    def write_art(self, key: str, prepare: Callable[[], ArtBrief | None]) -> bool:
+        """Start the one request for the package ``key``'s three thumbnail prompts, as
+        :meth:`write_prompts` does for songs."""
+        return self._start(key, lambda: self._art_job(key, prepare))
+
+    def _start(self, key: str, job: Callable[[], None]) -> bool:
         if self.runner is None:
             return False
         with self._lock:
@@ -584,7 +790,7 @@ class Director:
                 return False
             self._started.add(key)
             self._running.add(key)
-        self.spawn(lambda: self._write_job(key, prepare))
+        self.spawn(job)
         return True
 
     def _write_job(self, key: str, prepare: Callable[[], Brief | None]) -> None:
@@ -632,6 +838,63 @@ class Director:
                 except OSError:
                     pass  # the sheet stays as P4 wrote it; the log says why
             self._log(what="song_prompts", key=key, ok=False, fallback=reason,
+                      model=self.model, accepted=0,
+                      seconds=round(time.monotonic() - began, 1))
+        finally:
+            with self._lock:
+                self._running.discard(key)
+
+    # -- thumbnail prompts -----------------------------------------------------------------
+
+    def _art_job(self, key: str, prepare: Callable[[], ArtBrief | None]) -> None:
+        began = time.monotonic()
+        brief: ArtBrief | None = None
+        try:
+            brief = prepare()
+            if brief is None or not brief.variants:
+                return
+            reply = self._ask(ART_SYSTEM, art_prompt(brief), ART_SCHEMA)
+            answered = reply.answer.get("pictures")
+            if not isinstance(answered, list):
+                raise DirectorUnavailable("invalid_answer", "no list of pictures")
+            by_letter = {str(a.get("letter") or "").strip().upper(): a
+                         for a in answered if isinstance(a, dict)}
+            taken = {str(p.get("phrase")) for r in brief.recent for p in r.get("pictures") or []
+                     if p.get("phrase")}
+            written: dict[str, tuple[str, str]] = {}
+            refused: dict[str, str] = {}
+            for variant in brief.variants:
+                got = by_letter.get(variant.letter) or {}
+                scene, lettering, phrase = (" ".join(str(got.get(k) or "").split())
+                                            for k in ("scene", "lettering", "phrase"))
+                problem = ("no picture from Claude" if not got
+                           else art_problem(scene, lettering, phrase, taken=taken))
+                if problem is None:
+                    written[variant.letter] = (f"{scene} {lettering} {brief.rules}".strip(),
+                                               phrase)
+                    taken.add(phrase)
+                else:
+                    refused[variant.letter] = problem
+            review = " ".join(str(reply.answer.get("review") or "").split())[:600]
+            stored = _store_art(brief, written, refused,
+                                {"model": reply.model or self.model,
+                                 "at": self.clock.now().isoformat(), "review": review,
+                                 "reason": None})
+            self._log(what="thumbnail_prompts", key=key, ok=True, fallback=None,
+                      model=reply.model or self.model, accepted=len(written),
+                      refused=refused, stored=stored,
+                      seconds=round(time.monotonic() - began, 1))
+        except Exception as exc:  # noqa: BLE001 - every failure keeps the template prompts
+            reason = (f"{exc.reason}: {exc.detail}" if isinstance(exc, DirectorUnavailable)
+                      else f"{type(exc).__name__}: {exc}")[:300]
+            if brief is not None and brief.variants:
+                try:
+                    _store_art(brief, {}, {}, {"model": self.model,
+                                               "at": self.clock.now().isoformat(),
+                                               "review": None, "reason": reason})
+                except OSError:
+                    pass  # the job stays as P6 wrote it; the log says why
+            self._log(what="thumbnail_prompts", key=key, ok=False, fallback=reason,
                       model=self.model, accepted=0,
                       seconds=round(time.monotonic() - began, 1))
         finally:

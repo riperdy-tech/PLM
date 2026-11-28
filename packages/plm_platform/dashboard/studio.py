@@ -46,9 +46,13 @@ from ..dotenv import load_env_file
 from .actions import ActionRefused, ExceptionActions
 from .director import (
     RECENT_VIDEOS,
+    ArtBrief,
+    ArtVariant,
     Brief,
     Director,
+    art_job_open,
     director_from_env,
+    recent_art,
     recorded_prompts,
     waiting_songs,
 )
@@ -641,8 +645,16 @@ class Studio:
         return f"{run['workflow_id']}:{hold.get('case_id')}"
 
     def _direct(self, run: Mapping[str, Any], hold: Mapping[str, Any] | None) -> None:
-        """Start Claude's one request for a run that waits for its songs (in the
-        background; nothing waits on it)."""
+        """Start Claude's one request for a run that waits for its songs or for its
+        pictures (in the background; nothing waits on it)."""
+        if self.director is not None and hold is not None and (
+                hold.get("reason_code") == ART_REASON and self.paths.art_inbox is not None):
+            for package_id in self._package_ids(hold):
+                folder = self.paths.art_inbox / package_id
+                if _PACKAGE.match(package_id) and art_job_open(folder) is not None:
+                    self.director.write_art(f"art:{package_id}", functools.partial(
+                        self._art_brief, run, folder))
+            return
         if (self.director is None or self.store is None or hold is None
                 or hold.get("reason_code") != SONGS_REASON or not run.get("experiment_id")):
             return
@@ -677,6 +689,34 @@ class Studio:
             "tool": next((source for source, inbox in inboxes
                           if inbox == songs[0].sheet.parent), None)},
             songs=songs, recent=recent)
+
+    def _art_brief(self, run: Mapping[str, Any], folder: Path) -> ArtBrief | None:
+        """The package's three template pictures with their looks, the video's title,
+        style and song prompts, and the recent videos' pictures."""
+        job = art_job_open(folder)
+        if job is None:
+            return None
+        from media_factory.thumbnail_art.guide import load_style_guide
+
+        guide = load_style_guide()
+        variants = []
+        for v in job["variants"]:
+            style = guide.styles.get(str(v.get("style_id"))) or {}
+            variants.append(ArtVariant(
+                letter=str(v.get("variant_key") or "").removeprefix("art_").upper(),
+                style_id=str(v.get("style_id")), label=str(style.get("label") or v.get("style_id")),
+                look=str(style.get("look") or v.get("style_id")), prompt=str(v.get("prompt")),
+                text=str(v.get("text")), phrases=tuple(style.get("texts") or ())))
+        songs: list[str] = []
+        if self.store is not None and run.get("experiment_id"):
+            songs = recorded_prompts([inbox for _, inbox in self.paths.music_inboxes()],
+                                     self.store.track_ids(str(run["experiment_id"])), limit=4)
+        return ArtBrief(folder=folder, direction={
+            "title": job.get("title") or run.get("title"),
+            "sub_style": STYLE_LABELS.get(str(run.get("style")), run.get("style")),
+            "visual_world": run.get("visual_world"), "song_prompts": songs},
+            variants=variants, rules=" ".join(guide.rules),
+            recent=recent_art(folder.parent, exclude=folder.name))
 
     def save_song(self, stem: str, data: bytes) -> dict[str, Any]:
         self._music_inboxes()
@@ -1422,6 +1462,7 @@ class Studio:
         inbox = self.paths.art_inbox
         folder = None if inbox is None else inbox / package_id
         variants: list[dict[str, Any]] = []
+        director = None
         if folder is not None and (folder / "job.json").is_file():
             job = json.loads((folder / "job.json").read_text(encoding="utf-8"))
             for variant, letter in zip(job.get("variants") or [], _LETTERS, strict=False):
@@ -1429,8 +1470,14 @@ class Studio:
                                if p.stem.upper() == letter and p.suffix.lower() in _ART_SUFFIXES)
                 variants.append({"letter": letter, "style_id": variant.get("style_id"),
                                  "text": variant.get("text"), "prompt": variant.get("prompt"),
-                                 "saved": saved})
+                                 "saved": saved,
+                                 "director_refused": variant.get("director_refused")})
+            # Who wrote the prompts (Claude, the template), and whether Claude is writing.
+            director = {"written_by": job.get("written_by"), **(job.get("director") or {}),
+                        "writing": self.director is not None
+                        and self.director.writing(f"art:{package_id}")}
         return {"media_package_id": package_id, "status": status, "variants": variants,
+                "director": director,
                 "import": self._imports.get(package_id), "remake": self._remakes.get(package_id),
                 "reuse_from": self._reuse_candidates(package_id) if variants else []}
 

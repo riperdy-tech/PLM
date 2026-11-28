@@ -870,6 +870,16 @@ function picturesSection(p) {
     const current = i === 0;
     const box = h('details', { class: 'variant', open: current, 'data-key': `art:${job.media_package_id}` },
       h('summary', {}, h('strong', {}, current ? 'Current pictures' : 'Earlier version'), h('span', { class: 'muted mono' }, ` ${job.media_package_id} (${job.status})`)));
+    // The director (owner 2026-11-28): Claude writes each picture's prompt, the code checks it.
+    const d = job.director || {};
+    if (d.writing) {
+      box.append(h('p', { class: 'notice' }, 'Claude is writing the picture prompts (up to 3 minutes); until then the prompts below are the template.'));
+    } else if (d.written_by === 'claude') {
+      box.append(h('div', { class: 'notice' }, h('strong', {}, 'Prompts written by Claude'),
+        d.model ? h('span', { class: 'muted' }, ` (${d.model})`) : null, d.review ? h('p', {}, d.review) : null));
+    } else if (d.written_by === 'template' && d.reason) {
+      box.append(h('p', { class: 'muted' }, `Template prompts kept (Claude: ${d.reason}).`));
+    }
     for (const from of current && p.art_waiting ? job.reuse_from || [] : []) {
       box.append(h('div', { class: 'row-actions' }, actionButton('Reuse the pictures of the previous version', 'btn',
         () => postJson(`/api/studio/thumbnails/${job.media_package_id}/reuse`, { from_package_id: from }))));
@@ -878,6 +888,7 @@ function picturesSection(p) {
       const url = `/api/studio/thumbnails/${job.media_package_id}/${v.letter}`;
       box.append(h('div', { class: 'variant' },
         h('div', { class: 'step-head' }, h('strong', {}, `${v.letter}: ${v.style_id} ("${v.text}")`),
+          d.written_by === 'claude' && v.director_refused ? h('span', { class: 'muted' }, ` template kept: ${v.director_refused}`) : null,
           v.saved.length ? h('span', { class: 'saved' }, `saved: ${v.saved.join(', ')}`) : h('span', { class: 'missing' }, 'missing')),
         h('details', { 'data-key': `prompt:${job.media_package_id}:${v.letter}`, open: !v.saved.length }, h('summary', {}, 'Prompt'), h('div', { class: 'prompt' }, v.prompt || '')),
         h('div', { class: 'row-actions' }, copyButton(v.prompt || ''),

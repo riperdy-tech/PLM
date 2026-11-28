@@ -22,6 +22,8 @@ from plm_platform.dashboard.director import (
     DirectorUnavailable,
     Facts,
     Reply,
+    art_job_open,
+    art_problem,
     claude_argv,
     director_from_env,
     exclude_problem,
@@ -30,7 +32,7 @@ from plm_platform.dashboard.director import (
     waiting_songs,
 )
 
-from tests.unit.test_dashboard_studio import _studio
+from tests.unit.test_dashboard_studio import PKG, _studio
 
 NOW = datetime(2026, 11, 27, 9, tzinfo=UTC)
 FACTS = Facts(bpm=84, key="D minor", moods=("focused", "calm"), seconds=180,
@@ -369,3 +371,195 @@ def test_the_cli_timeout_is_a_fallback(tmp_path: Path) -> None:
     runner = cli_runner("sonnet", command=["claude.exe"], run=slow)
     with pytest.raises(DirectorUnavailable, match="timeout"):
         runner("s", "p", {"type": "object"}, 0.1)
+
+
+# -- thumbnail prompts (owner 2026-11-28: the three prompts repeated video to video) ------------
+
+OLD_PKG = "mpkg_0000000000000001"
+ART_HOLD = {"case_id": "case_art", "reason_code": "THUMBNAIL_ART_AWAITED",
+            "pipeline": {"run_state": "HELD", "workflow_id": "wf_1"},
+            "details": {"media_package_ids": [PKG]}}
+SCENE = ("Photorealistic wide view from a glass studio high above a misty pine valley at "
+         "first light, a single walnut desk with a closed laptop, pale gold sun against "
+         "cool grey fog, huge empty sky, no people")
+LETTERING = ("Across the empty sky, render \"MORNING SHIFT\" in thin widely spaced white "
+             "capitals with a faint glow.")
+
+
+def _p6_job(inbox: Path, package_id: str) -> None:
+    """P6's own job writer, so the director is proven against the format P6 writes."""
+    from media_factory.thumbnail_art.guide import build_prompts, load_style_guide
+    from media_factory.thumbnail_art.inbox import write_job
+
+    guide = load_style_guide()
+    write_job(inbox, package_id=package_id, title=f"Focus video {package_id[-4:]}",
+              guide_version=guide.guide_version,
+              prompts=build_prompts(guide, package_id=package_id, thumbnail_family=None,
+                                    visual_world="rainy_night_desk"))
+
+
+def _art_wired(tmp_path: Path, runner: Any) -> tuple[Any, Path]:
+    studio, _ = _studio(tmp_path, [ART_HOLD])
+    art = tmp_path / "art"
+    (art / PKG / "job.json").unlink()  # the fixture's hand-written job
+    _p6_job(art, OLD_PKG)  # the last video's pictures
+    _p6_job(art, PKG)
+    studio.store = _Store()
+    studio.store.packages = lambda experiment_id: (  # type: ignore[method-assign]
+        [{"media_package_id": PKG, "status": "awaiting_thumbnail_art"}]
+        if experiment_id == "exp_1" else [])
+    studio.director = _director(tmp_path, runner)
+    return studio, art
+
+
+def _art_answer(phrases: tuple[str, str, str] = ("MORNING SHIFT", "WORK BLOCK",
+                                                  "CLEAR DESK")) -> dict[str, Any]:
+    return {"pictures": [
+        {"letter": letter, "scene": f"{SCENE}, picture {letter}",
+         "lettering": LETTERING.replace("MORNING SHIFT", phrase), "phrase": phrase}
+        for letter, phrase in zip("ABC", phrases, strict=True)],
+        "review": "A dawn valley, B and C away from last week's night city."}
+
+
+def _log(tmp_path: Path) -> list[dict[str, Any]]:
+    return [json.loads(x) for x in (tmp_path / "director" / "log.jsonl").read_text(
+        encoding="utf-8").splitlines()]
+
+
+@pytest.mark.parametrize(("scene", "lettering", "phrase", "why"), [
+    (SCENE, LETTERING, "MORNING SHIFT", None),
+    (SCENE, LETTERING.replace("MORNING SHIFT", "focus."), "focus.", None),
+    (SCENE + ", no hands or faces", LETTERING, "MORNING SHIFT", None),
+    (SCENE, LETTERING.replace("MORNING SHIFT", "40 HZ FOCUS"), "40 HZ FOCUS", "phrase"),
+    (SCENE, LETTERING.replace("MORNING SHIFT", "SLEEP DEEP"), "SLEEP DEEP", "sleep"),
+    (SCENE, LETTERING.replace("MORNING SHIFT", "ADHD FOCUS"), "ADHD FOCUS", "claim"),
+    (SCENE, LETTERING.replace("MORNING SHIFT", "FOUR WORD FOCUS PHRASE"),
+     "FOUR WORD FOCUS PHRASE", "phrase"),
+    (SCENE, LETTERING, "DEEP FOCUS", "quote"),  # the lettering names another phrase
+    (SCENE, LETTERING + " Add \"NEW\" below.", "MORNING SHIFT", "quote"),
+    (SCENE + ", a sign reading \"OPEN\"", LETTERING, "MORNING SHIFT", "scene quotes"),
+    (SCENE + ", two hands typing on a keyboard", LETTERING, "MORNING SHIFT", "hands"),
+    (SCENE + ", see www.example.com", LETTERING, "MORNING SHIFT", "URL"),
+    (SCENE + ", in the style of a famous photographer", LETTERING, "MORNING SHIFT", "artist"),
+    (SCENE * 12, LETTERING, "MORNING SHIFT", "1800"),
+])
+def test_a_picture_is_checked_before_it_is_used(scene: str, lettering: str, phrase: str,
+                                                why: str | None) -> None:
+    problem = art_problem(scene, lettering, phrase)
+    if why is None:
+        assert problem is None, problem
+    else:
+        assert problem is not None and why.lower() in problem.lower(), problem
+
+
+def test_a_phrase_of_a_recent_video_is_refused() -> None:
+    problem = art_problem(SCENE, LETTERING, "MORNING SHIFT", taken=["morning shift"])
+    assert problem is not None and "repeats" in problem
+
+
+def test_claude_writes_the_three_picture_prompts_once(tmp_path: Path) -> None:
+    runner = FakeRunner(_art_answer())
+    studio, art = _art_wired(tmp_path, runner)
+    template = json.loads((art / PKG / "job.json").read_text(encoding="utf-8"))
+    old = json.loads((art / OLD_PKG / "job.json").read_text(encoding="utf-8"))
+
+    studio.projects()  # the list page's poll starts the director for the waiting package
+
+    (call,) = runner.calls
+    sent = call["prompt"]
+    assert "Open view from a minimal room" in sent  # A's look (the guide's default)
+    assert template["variants"][1]["prompt"][:60] in sent  # the template, to move away from
+    assert old["variants"][0]["text"] in sent and old["title"] in sent  # the last video
+    assert "Downtempo synth" in sent
+    job = json.loads((art / PKG / "job.json").read_text(encoding="utf-8"))
+    assert job["written_by"] == "claude" and job["director"]["model"] == "claude-test-model"
+    assert "dawn valley" in job["director"]["review"]
+    for before, after, letter in zip(template["variants"], job["variants"], "ABC",
+                                     strict=True):
+        assert after["written_by"] == "claude"
+        assert after["style_id"] == before["style_id"]  # P2 still learns from A's style
+        assert after["variant_key"] == before["variant_key"]
+        assert after["template_prompt"] == before["prompt"]
+        assert after["template_text"] == before["text"]
+        assert after["prompt"].startswith(f"{SCENE}, picture {letter}")
+        assert after["prompt"].endswith("never a person in the foreground.")  # the rules
+    assert [v["text"] for v in job["variants"]] == ["MORNING SHIFT", "WORK BLOCK", "CLEAR DESK"]
+    md = (art / PKG / "PROMPTS.md").read_text(encoding="utf-8")
+    assert md.count(SCENE) == 3 and '(text: "WORK BLOCK")' in md
+    assert template["variants"][0]["prompt"] not in md
+
+    page = studio.project(2)
+    (shown,) = page["art"]
+    assert shown["director"]["written_by"] == "claude" and not shown["director"]["writing"]
+    assert shown["variants"][0]["text"] == "MORNING SHIFT"
+
+    # Stored once: another poll, or a restarted dashboard, asks Claude nothing.
+    studio.projects()
+    studio.director = _director(tmp_path, runner)
+    studio.projects()
+    assert len(runner.calls) == 1
+    (entry,) = _log(tmp_path)
+    assert entry["what"] == "thumbnail_prompts" and entry["accepted"] == 3 and entry["stored"]
+
+
+def test_a_picture_that_fails_a_check_keeps_the_template(tmp_path: Path) -> None:
+    runner = FakeRunner({})
+    studio, art = _art_wired(tmp_path, runner)
+    old = json.loads((art / OLD_PKG / "job.json").read_text(encoding="utf-8"))
+    template = json.loads((art / PKG / "job.json").read_text(encoding="utf-8"))
+    runner.answer = _art_answer(("MORNING SHIFT", "WORK BLOCK", old["variants"][0]["text"]))
+    studio.projects()
+    job = json.loads((art / PKG / "job.json").read_text(encoding="utf-8"))
+    assert [v["written_by"] for v in job["variants"]] == ["claude", "claude", "template"]
+    assert job["variants"][2]["prompt"] == template["variants"][2]["prompt"]
+    assert "repeats" in job["variants"][2]["director_refused"]
+
+
+@pytest.mark.parametrize("failure", [
+    DirectorUnavailable("timeout", "no answer in 180 s"),
+    {"pictures": "not a list", "review": ""},
+])
+def test_when_claude_fails_the_template_pictures_are_kept(tmp_path: Path,
+                                                          failure: Any) -> None:
+    runner = FakeRunner(failure)
+    studio, art = _art_wired(tmp_path, runner)
+    md_before = (art / PKG / "PROMPTS.md").read_text(encoding="utf-8")
+    template = json.loads((art / PKG / "job.json").read_text(encoding="utf-8"))
+    studio.projects()
+    job = json.loads((art / PKG / "job.json").read_text(encoding="utf-8"))
+    assert [v["prompt"] for v in job["variants"]] == [v["prompt"] for v in template["variants"]]
+    assert job["written_by"] == "template" and job["director"]["reason"]
+    assert (art / PKG / "PROMPTS.md").read_text(encoding="utf-8") == md_before
+    studio.projects()
+    assert len(runner.calls) == 1  # not asked again
+
+
+def test_pictures_the_owner_started_are_never_rewritten(tmp_path: Path) -> None:
+    runner = FakeRunner(_art_answer())
+    studio, art = _art_wired(tmp_path, runner)
+    (art / PKG / "A.png").write_bytes(b"\x89PNG")
+    assert art_job_open(art / PKG) is None
+    studio.projects()
+    assert runner.calls == []
+
+
+def test_an_image_saved_while_claude_writes_keeps_the_template(tmp_path: Path) -> None:
+    art = tmp_path / "art"
+
+    class OwnerSavesB(FakeRunner):
+        def __call__(self, *args: Any) -> Reply:
+            (art / PKG / "B.png").write_bytes(b"\x89PNG")  # while Claude is thinking
+            return super().__call__(*args)
+
+    runner = OwnerSavesB(_art_answer())
+    jobs: list[Any] = []
+    studio, _ = _art_wired(tmp_path, runner)
+    studio.director.spawn = jobs.append  # the job is queued, not run
+    studio.projects()
+    assert studio.project(2)["art"][0]["director"]["writing"]
+    template = (art / PKG / "job.json").read_text(encoding="utf-8")
+    jobs[0]()
+    assert len(runner.calls) == 1
+    assert (art / PKG / "job.json").read_text(encoding="utf-8") == template
+    (entry,) = _log(tmp_path)
+    assert entry["stored"] is False
