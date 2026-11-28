@@ -18,8 +18,9 @@ Every unknown is ``None`` with its reason in :attr:`SongAudioFeatures.unknown`, 
 
 :func:`distance_matrix` turns features into one number per pair, 0 (same) .. 1: a weighted
 mean of per-block distances (:data:`DISTANCE_WEIGHTS`) over the blocks both songs have.
-These are signal-processing proxies, not melody recognition or rights clearance; the
-weights are untuned (variety plan, phase 3 fits them to the owner's labels).
+These are signal-processing proxies, not melody recognition or rights clearance. The
+default weights are untuned; a tuned sound policy (:mod:`..playlist.sound_policy`, fitted
+to the owner's listening labels) may replace them once there are enough labels.
 """
 
 from __future__ import annotations
@@ -47,6 +48,8 @@ __all__ = [
     "SCALARS",
     "VECTOR_SIZES",
     "SongAudioFeatures",
+    "block_distance_matrices",
+    "block_distances",
     "centroid",
     "decode_pcm",
     "distance_matrix",
@@ -355,54 +358,74 @@ def _tempo_gap(values: list[float | None]) -> tuple[FloatArray, npt.NDArray[np.b
     return gap, known
 
 
-def distance_matrix(songs: Sequence[SongAudioFeatures]) -> FloatArray:
-    """Pairwise sound distance, 0 (same) .. 1; ``nan`` where two songs share no block."""
-    n = len(songs)
-    blocks: list[tuple[float, FloatArray, npt.NDArray[np.bool_]]] = []
+def _both(known: npt.NDArray[np.bool_]) -> npt.NDArray[np.bool_]:
+    return known[:, None] & known[None, :]
+
+
+def block_distance_matrices(songs: Sequence[SongAudioFeatures]
+                            ) -> dict[str, tuple[FloatArray, npt.NDArray[np.bool_]]]:
+    """Per block of :data:`DISTANCE_WEIGHTS`: the pairwise distances (0 .. 1) and where
+    both songs have that block."""
+    blocks: dict[str, tuple[FloatArray, npt.NDArray[np.bool_]]] = {}
     texture, known = _stack(songs, "texture")
-    blocks.append((DISTANCE_WEIGHTS["texture"],
-                   1.0 - np.clip(texture @ texture.T / 4.0, 0.0, 1.0), known))
+    blocks["texture"] = (1.0 - np.clip(texture @ texture.T / 4.0, 0.0, 1.0), _both(known))
     for name in _UNIT_BLOCKS:
         values, known = _stack(songs, name)
-        blocks.append((DISTANCE_WEIGHTS[name], 1.0 - np.clip(_cosine_matrix(values), 0, 1),
-                       known))
+        blocks[name] = (1.0 - np.clip(_cosine_matrix(values), 0, 1), _both(known))
     means, known_mean = _stack(songs, "mfcc_mean")
     spreads, known_spread = _stack(songs, "mfcc_std")
     # c0 is loudness; a mastering level is not a different song.
     cepstral = ((1.0 - _cosine_matrix(means[:, 1:])) / 2.0
                 + (1.0 - np.clip(_cosine_matrix(spreads[:, 1:]), 0, 1))) / 2.0
-    blocks.append((DISTANCE_WEIGHTS["mfcc"], cepstral, known_mean & known_spread))
+    blocks["mfcc"] = (cepstral, _both(known_mean & known_spread))
     spectral_parts = [_relative([s.scalars.get(name) for s in songs])
                       for name in ("spectral_centroid_mean", "spectral_rolloff_mean",
                                    "spectral_flatness_mean")]
     spectral_known = np.logical_and.reduce([k for _, k in spectral_parts])
     spectral_gap: FloatArray = np.mean([gap for gap, _ in spectral_parts], axis=0)
-    blocks.append((DISTANCE_WEIGHTS["spectral"], spectral_gap, spectral_known))
+    blocks["spectral"] = (spectral_gap, _both(spectral_known))
     onset_gap, onset_known = _relative([s.scalars.get("onset_density") for s in songs])
     bpm_gap, bpm_known = _tempo_gap([s.scalars.get("bpm") for s in songs])
-    both_onset = onset_known[:, None] & onset_known[None, :]
-    both_bpm = bpm_known[:, None] & bpm_known[None, :]
+    both_onset = _both(onset_known)
+    both_bpm = _both(bpm_known)
     tempo_count = both_onset.astype(float) + both_bpm.astype(float)
     tempo = (np.where(both_onset, np.minimum(1.0, onset_gap / 0.5), 0.0)
              + np.where(both_bpm, np.minimum(1.0, bpm_gap / 0.5), 0.0))
-    tempo = np.where(tempo_count > 0, tempo / np.maximum(tempo_count, 1.0), 0.0)
+    blocks["tempo"] = (np.where(tempo_count > 0, tempo / np.maximum(tempo_count, 1.0), 0.0),
+                       tempo_count > 0)
+    return blocks
+
+
+def distance_matrix(songs: Sequence[SongAudioFeatures], *,
+                    weights: Mapping[str, float] | None = None) -> FloatArray:
+    """Pairwise sound distance, 0 (same) .. 1; ``nan`` where two songs share no block.
+
+    ``weights`` replaces :data:`DISTANCE_WEIGHTS` (a tuned sound policy's block
+    weights); the distance is the weighted mean over the blocks both songs have."""
+    use = DISTANCE_WEIGHTS if weights is None else weights
+    n = len(songs)
     total = np.zeros((n, n))
     weight = np.zeros((n, n))
-    for block_weight, distances, block_known in blocks:
-        both = block_known[:, None] & block_known[None, :]
+    for name, (distances, both) in block_distance_matrices(songs).items():
+        block_weight = float(use.get(name, 0.0))
         total += np.where(both, block_weight * distances, 0.0)
         weight += np.where(both, block_weight, 0.0)
-    total += np.where(tempo_count > 0, DISTANCE_WEIGHTS["tempo"] * tempo, 0.0)
-    weight += np.where(tempo_count > 0, DISTANCE_WEIGHTS["tempo"], 0.0)
     with np.errstate(invalid="ignore", divide="ignore"):
         result: FloatArray = np.where(weight > 0, np.clip(total / weight, 0.0, 1.0), np.nan)
     same = np.array([[a.sha256 == b.sha256 for b in songs] for a in songs])
     return np.where(same, 0.0, result)
 
 
-def song_distance(a: SongAudioFeatures, b: SongAudioFeatures) -> float | None:
+def block_distances(a: SongAudioFeatures, b: SongAudioFeatures) -> dict[str, float | None]:
+    """The two songs' distance per block (``None``: one of them lacks it)."""
+    return {name: float(distances[0, 1]) if both[0, 1] else None
+            for name, (distances, both) in block_distance_matrices([a, b]).items()}
+
+
+def song_distance(a: SongAudioFeatures, b: SongAudioFeatures, *,
+                  weights: Mapping[str, float] | None = None) -> float | None:
     """The sound distance of two songs (see :func:`distance_matrix`); ``None`` if unknown."""
-    value = float(distance_matrix([a, b])[0, 1])
+    value = float(distance_matrix([a, b], weights=weights)[0, 1])
     return None if math.isnan(value) else value
 
 

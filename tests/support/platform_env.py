@@ -50,6 +50,8 @@ def isolate_platform_env(request: pytest.FixtureRequest,
         monkeypatch.delenv(name, raising=False)
     monkeypatch.delenv("CI", raising=False)
     monkeypatch.delenv("PLM_DOTENV_DISABLED", raising=False)
+    # The owner's tuned sound policy (data/sound-policy.json) must not steer unit renders.
+    monkeypatch.setenv("PLM_SOUND_POLICY_FILE", "__no_sound_policy_in_unit_tests__.json")
     yield
 
 

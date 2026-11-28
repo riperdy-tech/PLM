@@ -706,7 +706,70 @@ function listPage(data) {
     h('section', { class: 'step' }, h('h2', {}, `Projects in progress (${active.length})`),
       active.length ? active.map(projectRow) : h('p', { class: 'muted' }, 'Nothing in progress. Start a video above.')),
     h('section', { class: 'step' }, h('h2', {}, `Finished projects (${done.length})`),
-      done.length ? done.map(projectRow) : h('p', { class: 'muted' }, 'None yet.')));
+      done.length ? done.map(projectRow) : h('p', { class: 'muted' }, 'None yet.')),
+    h('section', { class: 'step' }, h('h2', {}, 'Tune the sound checks by ear'),
+      h('p', { class: 'muted' }, 'Listen to pairs of your songs and say whether they sound alike; the variety checks are then fitted to your answers.'),
+      h('a', { class: 'btn', href: '#studio/listen' }, 'Listen and label song pairs')));
+}
+
+// -- listening: label song pairs (dashboard/listening.py, variety plan phase 3) -------------
+
+const ASPECT_NAMES = { rhythm: 'Rhythm', melody: 'Melody', instrumentation: 'Instruments', structure: 'Structure' };
+let listenSkipped = new Set();   // pairs skipped in this visit (shown again on the next one)
+
+function choiceRow(name, labels, chosen, onPick) {
+  return h('span', { class: 'choice-row' }, labels.map((label) => h('label', { class: 'choice' },
+    h('input', { type: 'radio', name, value: label, checked: label === chosen, 'data-keep': '1', onchange: () => onPick(label) }),
+    ` ${label} `)));
+}
+
+function listeningCard(q, pair) {
+  const answer = { overall: null, aspects: Object.fromEntries(q.aspects.map((a) => [a, 'unsure'])) };
+  const result = h('div', { class: 'result' });
+  const save = h('button', { class: 'btn btn-ok', type: 'button', disabled: true, onclick: async () => {
+    save.disabled = true;
+    result.className = 'result';
+    result.textContent = 'Saving...';
+    const out = await postJson('/api/studio/listening/labels', { pair_id: pair.pair_id, a: pair.a, b: pair.b, ...answer })
+      .catch((e) => ({ ok: false, status: 0, body: { detail: { code: 'network_error', message: String(e) } } }));
+    if (!out.ok) { save.disabled = false; result.className = 'result refused'; result.textContent = refusal(out); return; }
+    await drawListening();
+  } }, 'Save and next pair');
+  const skip = h('button', { class: 'btn', type: 'button', onclick: () => { listenSkipped.add(pair.pair_id); drawListening(); } }, 'Skip this pair');
+  const audio = (sha, label) => h('div', { class: 'field' }, h('strong', {}, label),
+    h('audio', { controls: true, preload: 'none', src: `/api/studio/listening/audio/${sha}`, 'data-keep': '1',
+      onerror: (e) => e.target.replaceWith(h('p', { class: 'muted' }, `${label}: audio not available. Skip this pair.`)) }));
+  return h('section', { class: 'step waiting' },
+    h('h2', {}, 'Do these two songs sound alike?'),
+    audio(pair.a, 'Song A'), audio(pair.b, 'Song B'),
+    h('div', { class: 'field' }, h('strong', {}, 'Overall: '),
+      choiceRow(`overall-${pair.pair_id}`, q.overall_labels, null, (v) => { answer.overall = v; save.disabled = false; })),
+    h('div', { class: 'field' }, h('strong', {}, 'By aspect'),
+      q.aspects.map((aspect) => h('div', {}, h('span', { class: 'aspect-name' }, `${ASPECT_NAMES[aspect] || aspect}: `),
+        choiceRow(`${aspect}-${pair.pair_id}`, q.aspect_labels, 'unsure', (v) => { answer.aspects[aspect] = v; })))),
+    h('p', {}, save, ' ', skip), result);
+}
+
+async function drawListening() {
+  const root = document.getElementById('view-root');
+  let q;
+  try { q = await getJson('/api/studio/listening'); }
+  catch (e) {
+    root.replaceChildren(h('div', { class: 'card unavailable' }, h('h2', {}, 'Listening unavailable'), h('p', { class: 'reason' }, String(e)),
+      h('a', { href: '#studio' }, '← Back to the Studio')));
+    return;
+  }
+  const pair = (q.pairs || []).find((p) => !listenSkipped.has(p.pair_id));
+  const progress = h('section', { class: 'step project-head' },
+    h('a', { href: '#studio' }, '← Back to the Studio'),
+    h('h2', {}, `Song pairs labelled: ${q.labelled} of ${q.target}`),
+    h('p', { class: 'muted' }, `${q.similar} similar, ${q.different} different. Answers are saved in ${q.labels_file}. Distances are hidden on purpose: trust your ears.`),
+    q.enough_to_fit ? h('p', { class: 'notice' }, 'Enough answers to fit the sound checks: run "plm media fit-sound-policy" to see the fit, then add --apply. More answers make it better.')
+      : h('p', { class: 'muted' }, `The fit needs at least ${q.minimum_to_fit} answers.`));
+  root.replaceChildren(progress, pair ? listeningCard(q, pair)
+    : h('section', { class: 'step' }, h('p', {}, listenSkipped.size ? 'Only skipped pairs are left. Reload the page to see them again.' : 'No pairs to label: no measured songs of uploaded or ready videos.')));
+  studioShown = 'listen';
+  studioUpdatedAt = Date.now();
 }
 
 // -- one project ---------------------------------------------------------------------------
@@ -1040,6 +1103,7 @@ function drawStudio(data) {
 let studioFetching = false;
 async function refreshStudio(force = false) {
   if (currentView !== 'studio' || (studioFetching && !force)) return;
+  if (studioRoute === 'listen') { if (force) await drawListening(); return; }  // never redrawn under the owner's ears
   let data;
   studioFetching = true;
   try { data = await fetchStudio(); }
@@ -1068,6 +1132,7 @@ function updatedLine() {
 }
 
 function routeFromHash() {
+  if ((location.hash || '') === '#studio/listen') return 'listen';
   const m = (location.hash || '').match(/^#studio\/(\d+)$/);
   return m ? Number(m[1]) : null;
 }

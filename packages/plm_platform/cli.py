@@ -1143,6 +1143,25 @@ def media_backfill_song_features(
     cli_backfill_song_features(apply=apply, limit=limit)
 
 
+@media_app.command(name="fit-sound-policy")
+def media_fit_sound_policy(
+    labels: Path = typer.Option(  # noqa: B008 - Typer CLI declaration
+        Path("data/listening-labels.json"), "--labels", help="The Studio's listening labels",
+    ),
+    apply: bool = typer.Option(False, "--apply", help="Write the policy file P6 loads"),
+    policy_file: Path | None = typer.Option(  # noqa: B008 - Typer CLI declaration
+        None, "--policy-file", help="Default: PLM_SOUND_POLICY_FILE or data/sound-policy.json",
+    ),
+    brand_id: str = typer.Option("longform_signal", "--brand-id",
+                                 envvar="PLM_STUDIO_BRAND_ID"),
+) -> None:
+    """Fit the sound thresholds to the owner's listening labels (variety plan phase 3)."""
+    from media_factory.cli import cli_fit_sound_policy
+
+    cli_fit_sound_policy(labels=labels, apply=apply, policy_file=policy_file,
+                         brand_id=brand_id)
+
+
 @media_app.command(name="serve")
 def media_serve(host: str = "127.0.0.1", port: int = 8006) -> None:
     """Serve the `/media` API (P6)."""

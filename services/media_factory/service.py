@@ -25,6 +25,9 @@ from .domain.enums import PackageStatus, RenderJobStatus
 from .domain.models import MediaPackage, RenderJob
 from .errors import MediaAssemblyError
 from .playlist.intake import fetch_cleared_manifests
+from .playlist.sequencer import DEFAULT_SEQUENCING_POLICY
+from .playlist.sound_policy import load_sound_policy
+from .playlist.sound_variance import DEFAULT_SONG_CONTRAST_POLICY
 from .playlist.variation import history_from_memory, variation_policy
 from .render_reconciliation import inspect_render_claim, record_claim_inventory
 from .rendering.assembler import (
@@ -179,6 +182,8 @@ def assemble_and_persist(session: Session, backend: MediaBackend,
     profile = render_profile(request.render_profile or default_render_profile)
     manifests = fetch_cleared_manifests(
         request.candidate_ids, manifests=backend.manifests, holds=backend.holds)
+    # Variety plan phase 3: the thresholds fitted to the owner's ears, if applied.
+    tuned = load_sound_policy()
     try:
         result = assemble_media_package(
             track_manifests=manifests,
@@ -189,6 +194,10 @@ def assemble_and_persist(session: Session, backend: MediaBackend,
             store=backend.store,
             toolchain=backend.toolchain,
             render_profile_name=profile,
+            sequencing_policy=(DEFAULT_SEQUENCING_POLICY if tuned is None
+                               else tuned.sequencing()),
+            song_contrast_policy=(DEFAULT_SONG_CONTRAST_POLICY if tuned is None
+                                  else tuned.song_contrast()),
             transition_type=request.transition_type,
             transition_duration_seconds=request.transition_duration_seconds,
             existing=lambda package_id: get_media_package_by_id(session, package_id),
