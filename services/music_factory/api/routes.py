@@ -18,6 +18,7 @@ from typing import Annotated, Any, cast
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from fastapi.responses import JSONResponse
+from media_factory.storage.song_features import record_song_features
 from plm_contracts import ErrorShape
 from plm_platform.clock import Clock, SystemClock
 from plm_platform.execution import ExternalWriteGuard
@@ -346,7 +347,7 @@ def build_router(
                    else _manual_adapter(plan.track_spec_id, plan_id, provider))
         engine = GenerationEngine(
             clock=service_clock, storage=storage, default_provider_id=settings.default_provider,
-            write_guard=guard,
+            write_guard=guard, song_features=record_song_features,
         )
 
         try:

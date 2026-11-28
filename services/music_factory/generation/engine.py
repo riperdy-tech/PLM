@@ -33,10 +33,12 @@ then roll back only unpaid work, never the evidence that a paid request was sent
 from __future__ import annotations
 
 import hashlib
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import datetime
 from decimal import Decimal
-from typing import Any, Literal
+from typing import Any, Literal, Protocol
 
 from plm_contracts import ProviderMode
 from plm_platform.clock import Clock, stable_seed
@@ -89,11 +91,21 @@ from .prompts import ProtectedArtistPromptRefused, build_generation_prompt
 
 __all__ = [
     "GENERATE_CAPABILITY", "GenerationEngine", "GenerationEngineResult",
-    "GenerationPlanSpecMismatch",
+    "GenerationPlanSpecMismatch", "SongFeatureRecorder",
 ]
 
 GENERATE_CAPABILITY = "music.generate"
 """The write-guard capability of one paid provider generation call."""
+
+logger = logging.getLogger(__name__)
+
+
+class SongFeatureRecorder(Protocol):
+    """Stores the measured features of a song P4 has just stored (see
+    :func:`media_factory.storage.song_features.record_song_features`)."""
+
+    def __call__(self, session: Session, audio: bytes, *, now: datetime) -> object: ...
+
 
 _ACCEPTED_OUTPUT_MISSING_FAILURE = "PROVIDER_ACCEPTED_OUTPUT_MISSING"
 _ACCEPTED_JOB_ID_MISSING_FAILURE = "PROVIDER_ACCEPTED_JOB_ID_MISSING"
@@ -211,12 +223,15 @@ class GenerationEngine:
         storage: ArtifactStorageProtocol,
         default_provider_id: str = "mock",
         write_guard: ExternalWriteGuard | None = None,
+        song_features: SongFeatureRecorder | None = None,
     ) -> None:
         # ``storage`` is required (R4): an engine never invents a default store, so a
         # configured service cannot silently keep artifacts in memory.
         self.clock = clock
         self.storage = storage
         self.default_provider_id = default_provider_id
+        # Variety plan 1.3: measures each stored song once; never fails the import.
+        self.song_features = song_features
         # Without a configured guard every capability is DRY_RUN with no budget: a mock
         # provider simulates; a real one is never called.
         self.write_guard = write_guard or ExternalWriteGuard()
@@ -686,6 +701,13 @@ class GenerationEngine:
                     )
                     insert_audio_artifact(session, art)
                     artifacts.append(art)
+                    if self.song_features is not None:
+                        try:
+                            self.song_features(session, gen_res.audio_data,
+                                               now=self.clock.now())
+                        except Exception:  # features are advice; the song is stored
+                            logger.warning("song features not recorded for %s",
+                                           cand.candidate_id, exc_info=True)
 
                     # Ruling R6 rights snapshot: what the provider declared, or nothing.
                     terms = adapter.license_terms()
