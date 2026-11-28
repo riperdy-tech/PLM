@@ -56,7 +56,6 @@ def _summary(values: FloatArray, bins: int) -> tuple[float, ...] | None:
 def measure_contrast(audio: bytes) -> ContrastFeatures:
     """Analyse WAV/FLAC/other libsndfile-readable bytes without mutating anything."""
     digest = hashlib.sha256(audio).hexdigest()
-    unknown: dict[str, str] = {}
     empty: dict[str, tuple[float, ...] | None] = dict.fromkeys(_METRICS)
     try:
         with sf.SoundFile(io.BytesIO(audio)) as reader:
@@ -86,17 +85,27 @@ def measure_contrast(audio: bytes) -> ContrastFeatures:
     except (OSError, ValueError, RuntimeError, sf.LibsndfileError) as exc:
         reason = "unsupported_audio" if not isinstance(exc, ValueError) else str(exc)
         return ContrastFeatures(digest, empty, dict.fromkeys(_METRICS, reason))
+    vectors, unknown = contrast_vectors(signal)
+    return ContrastFeatures(digest, vectors, unknown)
 
+
+def contrast_vectors(
+    signal: FloatArray,
+) -> tuple[dict[str, tuple[float, ...] | None], dict[str, str]]:
+    """The rhythm (32), pitch-movement (96) and energy-shape (16) vectors of mono audio
+    already resampled to 11025 Hz, with the reason for each one that is unknown."""
+    empty: dict[str, tuple[float, ...] | None] = dict.fromkeys(_METRICS)
+    unknown: dict[str, str] = {}
     # The decoded frames may be finite while resampling still produces an
     # invalid number. Never let NaN/Inf reach a spectral cosine comparison.
     if len(signal) < _ANALYSIS_RATE:
-        return ContrastFeatures(digest, empty, dict.fromkeys(_METRICS, "short_or_nonfinite"))
+        return empty, dict.fromkeys(_METRICS, "short_or_nonfinite")
     if not np.all(np.isfinite(signal)):
-        return ContrastFeatures(digest, empty, dict.fromkeys(_METRICS, "nonfinite_resampling"))
+        return empty, dict.fromkeys(_METRICS, "nonfinite_resampling")
     if float(np.max(np.abs(signal))) > 16.0:
-        return ContrastFeatures(digest, empty, dict.fromkeys(_METRICS, "out_of_range_pcm"))
+        return empty, dict.fromkeys(_METRICS, "out_of_range_pcm")
     if float(np.sqrt(np.mean(signal * signal))) < 1e-5:
-        return ContrastFeatures(digest, empty, dict.fromkeys(_METRICS, "silent_or_short"))
+        return empty, dict.fromkeys(_METRICS, "silent_or_short")
 
     hop, size = 1024, 4096
     frames = np.lib.stride_tricks.sliding_window_view(signal, size)[::hop]
@@ -163,11 +172,11 @@ def measure_contrast(audio: bytes) -> ContrastFeatures:
     if energy is None:
         unknown["energy_arc_proxy"] = "insufficient_energy_evolution"
 
-    return ContrastFeatures(digest, {
+    return {
         "rhythm_onset_proxy": rhythm,
         "pitch_class_motion_proxy": pitch_motion,
         "energy_arc_proxy": energy,
-    }, unknown)
+    }, unknown
 
 
 _VECTOR_LENGTHS: Final[dict[str, int]] = {
