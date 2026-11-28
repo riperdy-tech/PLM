@@ -145,7 +145,9 @@ def parse_cli_output(stdout: str, returncode: int, stderr: str) -> Reply:
     if not isinstance(answer, dict):
         raise DirectorUnavailable("invalid_json", "no structured answer")
     usage = out.get("modelUsage")
-    model = next(iter(usage), "") if isinstance(usage, dict) and usage else ""
+    # The CLI may list a small helper model too: the answer is the one that wrote most.
+    model = max(usage, key=lambda m: (usage[m] or {}).get("outputTokens") or 0
+                if isinstance(usage[m], dict) else 0) if isinstance(usage, dict) and usage else ""
     return Reply(answer, str(model))
 
 
@@ -502,8 +504,6 @@ class ArtVariant:
     look: str
     prompt: str
     text: str
-    phrases: tuple[str, ...]
-    """The guide's phrases for this style (examples of the tone)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -685,7 +685,10 @@ ART_SYSTEM: Final = (
     "look is the one the channel is testing), but write a new scene for it: setting, "
     "time of day, light, palette, camera angle and main object, fitting this video's "
     "title and songs, clearly different from its template, from the other two pictures "
-    "and from the recent videos' pictures. Every scene: a 16:9 thumbnail that reads at "
+    "and from the recent videos' pictures. The three are tested against each other, so "
+    "they must not share a place: only A is set in the video's visual world; B and C "
+    "each take a setting of their own, outside that world and unlike each other (a "
+    "train, a city or a cabin in one picture means none in the others). Every scene: a 16:9 thumbnail that reads at "
     "phone size (one clear subject, strong light-dark contrast, bright enough when "
     "small), minimal and uncluttered with large calm empty areas, nothing branded, no "
     "real or famous person, no faces and no hands, at most one tiny distant figure, no "
@@ -711,15 +714,18 @@ ART_SCHEMA: Final[dict[str, Any]] = {
 
 
 def art_prompt(brief: ArtBrief) -> str:
-    pictures = [{"letter": v.letter, "look": v.label, "template_prompt": v.prompt,
-                 "template_phrase": v.text, "example_phrases": list(v.phrases)}
-                for v in brief.variants]
+    pictures = [{"letter": v.letter, "look": v.label,
+                 "setting": ("the video's visual world" if n == 0 else
+                             "your own, outside the video's visual world and unlike the "
+                             "other pictures' (ignore any view or place its template names)"),
+                 "template_prompt": v.prompt, "template_phrase": v.text}
+                for n, v in enumerate(brief.variants)]
     return (
         "Write the three pictures of this video.\n\n"
         f"Video: {json.dumps(brief.direction, ensure_ascii=False)}\n\n"
         "Pictures (\"template_prompt\" is what the code wrote from a fixed template, the "
-        "same for every video: write a new scene in the same look; the example phrases "
-        "only show the tone, so write phrases of your own, not these):\n"
+        "same for every video: write a new scene in the same look, and a phrase of your "
+        "own, not the template's):\n"
         f"{json.dumps(pictures, ensure_ascii=False, indent=1)}\n\n"
         "The recent videos' pictures, newest first (look different from them, and use "
         "none of their phrases):\n"
