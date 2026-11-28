@@ -156,6 +156,9 @@ tool, so it replaces the owner-made ones (P4) before asking P3 for new specs."""
 PATCH_REFUSAL_RECORDED: Final[str] = "platform-refusal-recorded"
 """#9 remainder: a permanent refusal of record_transition or raise_hold (a platform bug
 no retry fixes) ends the run with a FAILED transition that says what was refused."""
+PATCH_VIDEO_DIRECTION: Final[str] = "research-sends-video-direction"
+"""Variety plan 2026-11-28 §2.1: a run started with the owner's video brief sends it to P3
+with the research step (a run without one asks P3 exactly as before)."""
 TRANSITION_REFUSED: Final[str] = "transition_refused"
 HOLD_NOT_RAISED: Final[str] = "hold_not_raised"
 
@@ -308,8 +311,10 @@ class PipelineWorkflow:
         await self._move(PipelineState.IDEA, inputs={
             "directive_id": pipeline_input.directive_id, "brand_id": pipeline_input.brand_id})
 
+        directed = self._direction()
         research = await self._step(Step.RESEARCH, {
-            "directive_id": pipeline_input.directive_id, "brand_id": pipeline_input.brand_id})
+            "directive_id": pipeline_input.directive_id, "brand_id": pipeline_input.brand_id,
+            **(directed if directed and workflow.patched(PATCH_VIDEO_DIRECTION) else {})})
         if research is None:
             return self._outcome()
         horizon = self._horizon(research.result.outputs.get("outcome_horizon"))
@@ -633,6 +638,12 @@ class PipelineWorkflow:
         assert self._input is not None
         provider = self._input.options.music_provider
         return {} if provider is None else {"music_provider": provider}
+
+    def _direction(self) -> dict[str, Any]:
+        """The owner's video brief for P3 (plan §2.1), passed to the research step only."""
+        assert self._input is not None
+        direction = self._input.options.video_direction
+        return {} if not direction else {"video_direction": dict(direction)}
 
     async def _approval_hold(self, assembled: _Done) -> bool:
         """Wait for the owner's approval of the packages before uploading them. A resume

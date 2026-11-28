@@ -82,6 +82,9 @@ class Experiment(BaseModel):
     randomization: RandomizationRecord
     design_notes: tuple[str, ...] = ()
     """Reason codes recorded at design time, e.g. fewer distinct treatments than requested."""
+    video_concept: str | None = None
+    """The owner's concept from the Studio's brief (plan §2.1), when P3 honoured it: the
+    title spec carries it instead of the built one."""
 
     @model_validator(mode="after")
     def _plan_belongs_to_this_experiment(self) -> Experiment:

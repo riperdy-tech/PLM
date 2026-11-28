@@ -207,9 +207,12 @@ class HttpPhaseSteps(ReleaseSteps, OutcomeSteps):
                 f"{request.brand_id!r} at P2 (expired, consumed or unknown)"
             )
         horizon = require(directive, "outcome_horizon", "P2 directive")
+        body: dict[str, Any] = {"directive": directive}
+        if request.inputs.get("video_direction"):  # the owner's brief (plan §2.1)
+            body["direction"] = dict(request.inputs["video_direction"])
         created = self._client(Phase.EXPERIMENTS).post(
             "/experiments/v1/experiments", idempotency_key=request_key(key, "design"),
-            body={"directive": directive})
+            body=body)
         experiment = require(created, "experiment", "P3 create experiment")
         experiment_id = str(require(experiment, "experiment_id", "P3 experiment"))
         treatments = [str(require(t, "treatment_id", "P3 treatment"))

@@ -158,6 +158,8 @@ def insert_experiment(session: Session, experiment: Experiment) -> None:
                     "factor_design": experiment.factor_design.value,
                     "randomization": experiment.randomization.model_dump(mode="json"),
                     "design_notes": list(experiment.design_notes),
+                    **({"video_concept": experiment.video_concept}
+                       if experiment.video_concept else {}),
                 },
                 sort_keys=True,
             ),
@@ -282,6 +284,7 @@ def get_experiment(session: Session, experiment_id: str) -> Experiment | None:
         budget_limit=row["budget_limit"],
         randomization=RandomizationRecord.model_validate(design["randomization"]),
         design_notes=tuple(design["design_notes"]),
+        video_concept=design.get("video_concept"),
     )
 
 

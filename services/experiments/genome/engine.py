@@ -685,10 +685,75 @@ ROTATED_PACKAGING: Final[tuple[str, ...]] = ("visual_motion_profile", "thumbnail
 """Genome dimensions a manual-supply design rotates from history (plan §1.5)."""
 
 
+DIRECTED_DIMENSIONS: Final[tuple[str, ...]] = ("visual_world", "thumbnail_family",
+                                               "visual_motion_profile")
+"""Genome dimensions the owner's video brief may name (variety plan 2026-11-28 §2.1)."""
+CONCEPT_LIMIT: Final[int] = 128
+"""Characters of a concept (the title spec's pattern; :func:`video_concept` cuts there)."""
+
+
+def packaging_gap(choices: int) -> int:
+    """How many of the latest videos a directed thumbnail family or motion profile may not
+    repeat: half the template's choices, at least one (6 families: 3 videos; 3 profiles:
+    the last video)."""
+    return max(1, choices // 2)
+
+
+def resolve_direction(
+    directive: AdaptedDirective, direction: Mapping[str, Any] | None, *,
+    library: TemplateLibrary | None = None, recent_subgenres: tuple[str, ...] = (),
+    recent_visual_worlds: tuple[str, ...] = (),
+    recent_packaging: Mapping[str, tuple[str, ...]] | None = None,
+) -> tuple[dict[str, str], str | None, tuple[str, ...]]:
+    """The owner's video brief (the Studio's Start, plan §2.1) checked against the
+    template and the recent rules: ``(honoured dimensions, honoured concept, notes)``.
+
+    A world must be one of the template's alternatives and not one of
+    ``recent_visual_worlds`` (P6 refuses those); a thumbnail family or motion profile one
+    of the template's alternatives and not used by the last :func:`packaging_gap` videos.
+    A concept is kept when it is 1..:data:`CONCEPT_LIMIT` characters with no braces or
+    URL. Anything else is refused (P3 then chooses as without a brief), with a note."""
+    if not direction:
+        return {}, None, ()
+    lib = library or default_template_library()
+    template = brief_template(directive, library=lib, recent_subgenres=recent_subgenres)[0]
+    honoured: dict[str, str] = {}
+    notes: list[str] = []
+    for dimension in DIRECTED_DIMENSIONS:
+        raw = direction.get(dimension)
+        if not _present(raw):
+            continue
+        value = normalize_dimension_value(dimension, str(raw))
+        listed = tuple(template.alternatives.get(dimension)
+                       or (getattr(template.genome, dimension),))
+        if dimension == "visual_world":
+            recent = recent_visual_worlds
+        else:
+            recent = tuple((recent_packaging or {}).get(dimension, ()))[
+                :packaging_gap(len(listed))]
+        if value not in listed:
+            notes.append(f"direction_refused:{dimension}={value}:not_in_template")
+        elif value in recent:
+            notes.append(f"direction_refused:{dimension}={value}:recent")
+        else:
+            honoured[dimension] = value
+            notes.append(f"direction_honoured:{dimension}={value}")
+    concept = " ".join(str(direction.get("concept") or "").split())
+    if concept:
+        if len(concept) > CONCEPT_LIMIT or any(c in concept for c in "{}") or re.search(
+                r"https?://|www\.", concept, re.IGNORECASE):
+            notes.append("direction_refused:concept")
+            concept = ""
+        else:
+            notes.append("direction_honoured:concept")
+    return honoured, concept or None, tuple(notes)
+
+
 def build_genome_from_directive(
     directive: AdaptedDirective, *, library: TemplateLibrary | None = None,
     recent_subgenres: tuple[str, ...] = (), recent_visual_worlds: tuple[str, ...] = (),
     recent_packaging: Mapping[str, tuple[str, ...]] | None = None,
+    directed: Mapping[str, str] | None = None,
 ) -> ContentGenome:
     """Build the base genome: the brief's template (:func:`brief_template`: the sub-style's,
     else the genre's), overridden where the brief is explicit.
@@ -709,6 +774,9 @@ def build_genome_from_directive(
     dimension. P3 then designs only the control package, so these were the template's on
     every video; each is taken least recently used from the template's alternatives
     (:func:`choose_fresh`). ``None``: the template's.
+
+    ``directed``: the owner's brief as :func:`resolve_direction` honoured it; each value
+    replaces the choice above.
     """
     lib = library or default_template_library()
     brief = directive.brief
@@ -741,6 +809,7 @@ def build_genome_from_directive(
             listed = tuple(template.alternatives.get(dimension) or (getattr(base, dimension),))
             updates[dimension] = choose_fresh(listed, f"{directive.directive_id}:{dimension}",
                                               tuple(recent_packaging.get(dimension, ())))
+    updates.update(directed or {})
     if _present(brief.get("vocal_mode")):
         token = normalize_dimension_value("vocal_mode", str(brief["vocal_mode"]))
         try:

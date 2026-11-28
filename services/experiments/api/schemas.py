@@ -12,6 +12,17 @@ from ..domain.package import ContentPackage, TrackSpec
 from ..validation.engine import ValidationReport
 
 
+class VideoDirection(BaseModel):
+    """What the owner chose at Start (Claude's brief, checked by the Studio first)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    visual_world: str | None = Field(default=None, max_length=80)
+    thumbnail_family: str | None = Field(default=None, max_length=80)
+    visual_motion_profile: str | None = Field(default=None, max_length=80)
+    concept: str | None = Field(default=None, max_length=400)
+
+
 class CreateExperimentRequest(BaseModel):
     """Payload to create an experiment from a P2 production directive."""
 
@@ -24,6 +35,9 @@ class CreateExperimentRequest(BaseModel):
     """Required (two or more) for ``multi_factor``; refused for every other type."""
     factor_design: FactorDesign | None = None
     seed: int = 0
+    direction: VideoDirection | None = None
+    """The owner's video brief from the Studio's Start (plan §2.1): honoured where it
+    fits the template and the recent rules (``genome.engine.resolve_direction``)."""
 
 
 class CreateExperimentResponse(BaseModel):

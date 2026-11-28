@@ -164,6 +164,35 @@ def test_research_reads_the_queued_directive_and_designs_the_experiment() -> Non
     assert result.outputs["treatment_ids"] == ["t-1"]
 
 
+def test_research_sends_the_owners_video_brief_to_p3() -> None:
+    """Plan §2.1: the brief chosen at Start goes with the directive; P3 checks it."""
+    posted: dict[str, Any] = {}
+
+    def p3(request: httpx.Request) -> httpx.Response:
+        posted.update(json.loads(request.content))
+        return httpx.Response(200, json={"experiment": {
+            "experiment_id": "exp-1", "treatments": [{"treatment_id": "t-1"}]}})
+
+    steps = HttpPhaseSteps({
+        Phase.AR: _client(Phase.AR, lambda r: httpx.Response(200, json=[DIRECTIVE])),
+        Phase.EXPERIMENTS: _client(Phase.EXPERIMENTS, p3)})
+    direction = {"visual_world": "snowy_cabin_desk", "concept": "Snow on the window"}
+    asyncio.run(steps.research(_request(Step.RESEARCH, {"video_direction": direction})))
+    assert posted == {"directive": DIRECTIVE, "direction": direction}
+
+
+def test_a_run_started_with_a_brief_passes_it_to_research_only() -> None:
+    from plm_platform.pipeline.types import PipelineInput, PipelineOptions
+    from plm_platform.pipeline.workflow import PipelineWorkflow
+
+    flow = PipelineWorkflow()
+    flow._input = PipelineInput(directive_id="d", brand_id="b")
+    assert flow._direction() == {}  # an older run, or no brief: inputs as before
+    flow._input = PipelineInput(directive_id="d", brand_id="b", options=PipelineOptions(
+        video_direction={"visual_world": "snowy_cabin_desk"}))
+    assert flow._direction() == {"video_direction": {"visual_world": "snowy_cabin_desk"}}
+
+
 def test_research_refuses_a_directive_p2_does_not_queue() -> None:
     steps = HttpPhaseSteps({
         Phase.AR: _client(Phase.AR, lambda r: httpx.Response(200, json=[])),
