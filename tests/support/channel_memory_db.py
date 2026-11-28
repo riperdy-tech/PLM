@@ -87,6 +87,8 @@ def _design(conn: sa.Connection, experiment_id: str, directive_id: str, *, genre
                production_directive_id=directive_id, base_genome_fingerprint=fingerprint,
                created_at=created_at, updated_at=created_at)
     package = f"pkg-{experiment_id}"
+    insert_row(conn, "experiments", "content_packages", package_id=package,
+               experiment_id=experiment_id, created_at=created_at)
     if world is not None:
         insert_row(conn, "experiments", "visual_specs", visual_spec_id=f"v-{experiment_id}",
                    package_id=package, experiment_id=experiment_id, visual_world=world,
