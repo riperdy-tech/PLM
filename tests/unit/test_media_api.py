@@ -624,10 +624,11 @@ def test_recordings_are_measured_one_at_a_time_and_only_the_selected_are_rendere
     # the same function object the assembler imported from the features module
     from media_factory.audio.features import measure_features as real_measure
 
-    def measure(candidate_id: str, audio: bytes, policy: Any = None) -> Any:
+    def measure(candidate_id: str, audio: bytes, policy: Any = None, *,
+                pcm: Any = None) -> Any:
         events.append("measure")
-        return real_measure(candidate_id, audio) if policy is None else real_measure(
-            candidate_id, audio, policy)
+        return real_measure(candidate_id, audio, pcm=pcm) if policy is None else real_measure(
+            candidate_id, audio, policy, pcm=pcm)
 
     monkeypatch.setattr(assembler, "measure_features", measure)
     client = _client(backend_for(recording, manifests, toolchain=StandInToolchain()))
