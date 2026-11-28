@@ -7,7 +7,6 @@ and one cancelled run on a disposable database.
 
 from __future__ import annotations
 
-import os
 from collections.abc import Iterator
 from datetime import UTC, datetime
 
@@ -29,7 +28,10 @@ def engine() -> Iterator[sa.Engine]:
     from plm_platform.pipeline.store import PIPELINE_METADATA
     from youtube_publishing.storage.models import YOUTUBE_METADATA
 
-    engine = sa.create_engine(os.environ["DATABASE_URL"])
+    from plm_platform.config import load_settings
+
+    # Process environment or .env (CI writes .env), as every integration test reads it.
+    engine = sa.create_engine(load_settings().database_url.get_secret_value())
     metadata = (AR_METADATA, PIPELINE_METADATA, EXPERIMENTS_METADATA, MEDIA_METADATA,
                 YOUTUBE_METADATA, ANALYTICS_METADATA)
     with engine.begin() as conn:
