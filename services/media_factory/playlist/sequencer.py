@@ -115,6 +115,11 @@ class SequencingPolicy:
     """Weight of the timeline's normalised distance from the range midpoint (0..1)."""
     max_candidates_per_track_spec: int = 1
     unknown_rule: str = "worst_case"
+    distance_weights: Mapping[str, float] | None = None
+    """Block weights of the ``contrast`` sound distance; ``None``: the extractor's."""
+    tuning: str | None = None
+    """The tuned sound policy (:mod:`.sound_policy`) the contrast threshold and weight
+    come from, if any. Not part of :attr:`version`, so package ids stay as they were."""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -127,6 +132,9 @@ class SequencingPolicy:
             "duration_target_weight": self.duration_target_weight,
             "max_candidates_per_track_spec": self.max_candidates_per_track_spec,
             "unknown_rule": self.unknown_rule,
+            "tuning": self.tuning,
+            **({} if self.distance_weights is None else {
+                "distance_weights": dict(sorted(self.distance_weights.items()))}),
         }
 
 
@@ -217,7 +225,8 @@ def _contrast_costs(items: Sequence[SequenceItem],
     if len(measured) < 2 or policy.contrast_threshold <= 0:
         return costs
     sounds = [items[i].features.sound for i in measured]
-    distances = distance_matrix([s for s in sounds if s is not None])
+    distances = distance_matrix([s for s in sounds if s is not None],
+                                weights=policy.distance_weights)
     for row, i in enumerate(measured):
         for column, j in enumerate(measured):
             distance = float(distances[row, column])

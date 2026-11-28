@@ -26,6 +26,10 @@ past albums' own nearest-other-album similarities. With too little history the f
 fallback applies. By construction about one song in a hundred warns at the 99th percentile
 (each song is its own comparison); the album warning is one comparison per video. Still
 warn-only: near-copies stay blocked by :mod:`.catalog` as before.
+
+**Tuned (phase 3).** A sound policy fitted to the owner's listening labels
+(:mod:`.sound_policy`) replaces the percentile, the fallbacks (song and album) and the
+distance's block weights; the report names it (``tuning``).
 """
 
 from __future__ import annotations
@@ -43,7 +47,7 @@ from .catalog import CatalogAlbum
 __all__ = [
     "DEFAULT_SONG_CONTRAST_POLICY", "DEFAULT_SOUND_VARIANCE_POLICY", "PastVideo",
     "SongContrastPolicy", "SoundVariancePolicy", "check_sound_variance",
-    "nearest_past_songs",
+    "nearest_past_songs", "reference_similarities",
 ]
 
 
@@ -132,6 +136,14 @@ class SongContrastPolicy:
     fallback_similarity: float = 0.95
     """``1 - distance`` at or above which a song or album warns without enough history
     (synthetic near-copies measure about 0.955, different songs 0.64-0.83)."""
+    album_warn_percentile: float | None = None
+    """The album warning's percentile; ``None``: :attr:`warn_percentile`."""
+    album_fallback_similarity: float | None = None
+    """The album fallback; ``None``: :attr:`fallback_similarity`."""
+    distance_weights: Mapping[str, float] | None = None
+    """Block weights of the song distance; ``None``: the extractor's defaults."""
+    tuning: str | None = None
+    """The tuned sound policy these values come from (:mod:`.sound_policy`), if any."""
 
 
 DEFAULT_SONG_CONTRAST_POLICY = SongContrastPolicy()
@@ -148,10 +160,54 @@ class PastVideo:
 
 
 def _threshold(reference: list[float], *, videos: int, minimum_values: int,
-               policy: SongContrastPolicy) -> tuple[float, str]:
+               policy: SongContrastPolicy, album: bool = False) -> tuple[float, str]:
+    percentile, fallback = policy.warn_percentile, policy.fallback_similarity
+    if album:
+        if policy.album_warn_percentile is not None:
+            percentile = policy.album_warn_percentile
+        if policy.album_fallback_similarity is not None:
+            fallback = policy.album_fallback_similarity
     if videos < policy.min_reference_videos or len(reference) < minimum_values:
-        return policy.fallback_similarity, "fixed_fallback"
-    return float(np.percentile(reference, policy.warn_percentile)), "channel_percentile"
+        return fallback, "fixed_fallback"
+    return float(np.percentile(reference, percentile)), "channel_percentile"
+
+
+def _song_reference(similarity: np.ndarray[Any, Any], video_of: np.ndarray[Any, Any]
+                    ) -> list[float]:
+    """Every past song's nearest song in another past video (``similarity``: past x past)."""
+    reference: list[float] = []
+    for row, index in enumerate(video_of):
+        others = similarity[row][video_of != index]
+        others = others[~np.isnan(others)]
+        if len(others):
+            reference.append(float(others.max()))
+    return reference
+
+
+def _album_reference(similarity: np.ndarray[Any, Any]) -> list[float]:
+    """Every past album's nearest other past album (``similarity``: past x past)."""
+    reference: list[float] = []
+    for i in range(len(similarity)):
+        others = np.delete(similarity[i], i)
+        others = others[~np.isnan(others)]
+        if len(others):
+            reference.append(float(others.max()))
+    return reference
+
+
+def reference_similarities(history: Sequence[PastVideo],
+                           policy: SongContrastPolicy = DEFAULT_SONG_CONTRAST_POLICY,
+                           ) -> tuple[list[float], list[float]]:
+    """The channel's own distributions the warnings compare with (song, album), over the
+    last :attr:`SongContrastPolicy.window` videos of ``history`` (newest first)."""
+    past = [v for v in history if v.songs][:policy.window]
+    songs = [video.songs[s] for video in past for s in sorted(video.songs)]
+    video_of = np.array([i for i, video in enumerate(past) for _ in video.songs], dtype=int)
+    song_similarity = 1.0 - distance_matrix(songs, weights=policy.distance_weights)
+    centroids = [centroid([v.songs[s] for s in sorted(v.songs)]) for v in past]
+    album_similarity = 1.0 - distance_matrix(centroids, weights=policy.distance_weights)
+    return (_song_reference(song_similarity, video_of) if songs else [],
+            _album_reference(album_similarity) if centroids else [])
 
 
 def _rank(value: float, reference: list[float]) -> float | None:
@@ -174,17 +230,12 @@ def nearest_past_songs(current: Mapping[str, SongAudioFeatures],
     current_ids = sorted(current)
     everything = ([current[i] for i in current_ids]
                   + [video.songs[song_id] for _, video, song_id in owners])
-    similarity = 1.0 - distance_matrix(everything)
+    similarity = 1.0 - distance_matrix(everything, weights=policy.distance_weights)
     first = len(current_ids)
     video_of = np.array([index for index, _, _ in owners], dtype=int)
 
     # Reference: every past song's nearest song in another past video.
-    reference: list[float] = []
-    for row, (index, _, _) in enumerate(owners):
-        others = similarity[first + row, first:][video_of != index]
-        others = others[~np.isnan(others)]
-        if len(others):
-            reference.append(float(others.max()))
+    reference = _song_reference(similarity[first:, first:], video_of)
     song_threshold, song_basis = _threshold(
         reference, videos=len(past), minimum_values=policy.min_reference_values,
         policy=policy)
@@ -212,20 +263,18 @@ def nearest_past_songs(current: Mapping[str, SongAudioFeatures],
     # Albums: the centroid of each video's songs, against every past album.
     albums: list[dict[str, Any]] = []
     album_reference: list[float] = []
-    album_threshold, album_basis = policy.fallback_similarity, "fixed_fallback"
+    album_threshold, album_basis = (
+        policy.album_fallback_similarity if policy.album_fallback_similarity is not None
+        else policy.fallback_similarity), "fixed_fallback"
     if current and past:
         centroids = [centroid([current[i] for i in current_ids])] + [
             centroid([v.songs[s] for s in sorted(v.songs)]) for v in past]
-        album_similarity = 1.0 - distance_matrix(centroids)
+        album_similarity = 1.0 - distance_matrix(centroids, weights=policy.distance_weights)
         # Like the songs: each past album's nearest other past album.
-        for i in range(1, len(centroids)):
-            others = np.delete(album_similarity[i, 1:], i - 1)
-            others = others[~np.isnan(others)]
-            if len(others):
-                album_reference.append(float(others.max()))
+        album_reference = _album_reference(album_similarity[1:, 1:])
         album_threshold, album_basis = _threshold(
             album_reference, videos=len(past), minimum_values=policy.min_reference_videos,
-            policy=policy)
+            policy=policy, album=True)
         mine = album_similarity[0, 1:]
         nearest = None if bool(np.all(np.isnan(mine))) else int(np.nanargmax(mine))
         for index, video in enumerate(past):
@@ -238,6 +287,7 @@ def nearest_past_songs(current: Mapping[str, SongAudioFeatures],
                            "warn": index == nearest and value >= album_threshold})
     return {
         "policy_version": policy.version,
+        "tuning": policy.tuning,
         "window": policy.window,
         "warn_percentile": policy.warn_percentile,
         "compared_videos": len(past),

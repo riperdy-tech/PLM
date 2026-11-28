@@ -58,7 +58,13 @@ from ..playlist.catalog import (
 )
 from ..playlist.diversity import check_album_texture
 from ..playlist.sequencer import DEFAULT_SEQUENCING_POLICY, SequencingPolicy
-from ..playlist.sound_variance import PastVideo, check_sound_variance, nearest_past_songs
+from ..playlist.sound_variance import (
+    DEFAULT_SONG_CONTRAST_POLICY,
+    PastVideo,
+    SongContrastPolicy,
+    check_sound_variance,
+    nearest_past_songs,
+)
 from ..playlist.variation import (
     DEFAULT_VARIATION_POLICY,
     check_upload_variation,
@@ -138,6 +144,7 @@ def assemble_media_package(
     toolchain: MediaToolchain,
     render_profile_name: str | RenderProfile = "yt_longform_1080p_v1",
     sequencing_policy: SequencingPolicy = DEFAULT_SEQUENCING_POLICY,
+    song_contrast_policy: SongContrastPolicy = DEFAULT_SONG_CONTRAST_POLICY,
     feature_policy: FeatureExtractionPolicy = DEFAULT_FEATURE_POLICY,
     transition_type: TransitionType = TransitionType.SHORT_CROSSFADE,
     transition_duration_seconds: float = 2.0,
@@ -166,6 +173,8 @@ def assemble_media_package(
     stored video background is the package's one placeholder thumbnail, as C6 needs one.
     ``song_history_loader`` gives the songs of the brand's last uploaded videos for the
     song-level sound warning (``None`` from it: the history could not be read).
+    ``sequencing_policy`` and ``song_contrast_policy`` carry a tuned sound policy's
+    thresholds when one is loaded (:mod:`..playlist.sound_policy`).
     """
     profile = (render_profile_name if isinstance(render_profile_name, RenderProfile)
                else render_profile(render_profile_name))
@@ -269,7 +278,8 @@ def assemble_media_package(
             **nearest_past_songs(
                 {cid: sound for cid in selected_ids
                  if (sound := features[cid].sound) is not None},
-                past_songs or (), current_release_manifest_id=rel_id),
+                past_songs or (), current_release_manifest_id=rel_id,
+                policy=song_contrast_policy),
             "coverage": ("not_configured" if song_history_loader is None
                          else "unavailable" if past_songs is None else "complete"),
         }
