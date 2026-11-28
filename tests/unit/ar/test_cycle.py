@@ -486,9 +486,24 @@ def test_the_owners_sub_style_survives_its_arms_cooldown_with_a_warning() -> Non
         assert ReasonCode.OWNER_SUBGENRE_UNAVAILABLE.value not in again.warnings
 
 
+def _start_runs(session: Session, result: object, *, at: datetime,
+                state: str = "GENERATING") -> None:
+    """The pipeline starts a run for each directive: channel memory counts it as a video
+    in flight (variety plan 2026-11-28 §1.1)."""
+    from plm_platform.pipeline.store import PIPELINE_METADATA, pipeline_runs
+
+    PIPELINE_METADATA.create_all(session.connection())
+    for directive in result.directives:  # type: ignore[attr-defined]
+        session.execute(pipeline_runs.insert().values(
+            workflow_id=f"wf-{directive.directive_id}", directive_id=directive.directive_id,
+            brand_id="longform_signal", state=state, last_sequence=1, created_at=at,
+            updated_at=at))
+
+
 def test_autonomous_picks_rotate_sub_styles_even_when_one_has_many_arms() -> None:
     """Owner 2026-11-09: future garage has three strong arms, so arm cooldowns alone let
-    P2 pick it again and again. The last two picks' sub-styles are skipped instead."""
+    P2 pick it again and again. The sub-styles of the last three videos in channel memory
+    (runs in flight included) are skipped instead."""
     engine = create_ar_engine()
     with ar_session(engine) as session:
         _seed_policy(session)
@@ -499,10 +514,29 @@ def test_autonomous_picks_rotate_sub_styles_even_when_one_has_many_arms() -> Non
                 session, _request(slot_count=1, activation_state=AUTONOMOUS, as_of=at),
                 settings=SETTINGS, market=_snapshot(*FOCUS_ARMS), now=at)
             picked.append(_picked_subgenre(result))
-            if day:
+            _start_runs(session, result, at=at)
+            if day in (1, 2):
                 assert ReasonCode.SUBGENRE_RECENTLY_USED.value in result.warnings
-        assert picked[0] != picked[1] != picked[2] != picked[0]
-        assert picked[3] == picked[0]  # three sub-styles: the fourth comes round again
+        assert len(set(picked[:3])) == 3
+        # three sub-styles, all three recent: the memory gives way
+        assert ReasonCode.SUBGENRE_MEMORY_RELAXED.value in result.warnings
+
+
+def test_a_cancelled_run_is_not_a_recent_video() -> None:
+    """Channel memory never counts a cancelled run (the old directive memory did)."""
+    engine = create_ar_engine()
+    with ar_session(engine) as session:
+        _seed_policy(session)
+        first = run_allocation_cycle(
+            session, _request(slot_count=1, activation_state=AUTONOMOUS),
+            settings=SETTINGS, market=_snapshot(*FOCUS_ARMS), now=NOW)
+        _start_runs(session, first, at=NOW, state="CANCELLED")
+        later = NOW + timedelta(days=5)
+        again = run_allocation_cycle(
+            session, _request(slot_count=1, activation_state=AUTONOMOUS, as_of=later),
+            settings=SETTINGS, market=_snapshot(*FOCUS_ARMS), now=later)
+        assert _picked_subgenre(again) == _picked_subgenre(first)
+        assert ReasonCode.SUBGENRE_RECENTLY_USED.value not in again.warnings
 
 
 def test_the_memory_gives_way_when_only_recent_sub_styles_are_left() -> None:
@@ -510,8 +544,10 @@ def test_the_memory_gives_way_when_only_recent_sub_styles_are_left() -> None:
     with ar_session(engine) as session:
         _seed_policy(session)
         only_garage = FOCUS_ARMS[:3]
-        run_allocation_cycle(session, _request(slot_count=1, activation_state=AUTONOMOUS),
-                             settings=SETTINGS, market=_snapshot(*only_garage), now=NOW)
+        first = run_allocation_cycle(
+            session, _request(slot_count=1, activation_state=AUTONOMOUS),
+            settings=SETTINGS, market=_snapshot(*only_garage), now=NOW)
+        _start_runs(session, first, at=NOW)
         later = NOW + timedelta(days=5)
         result = run_allocation_cycle(
             session, _request(slot_count=1, activation_state=AUTONOMOUS, as_of=later),
