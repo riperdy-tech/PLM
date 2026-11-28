@@ -176,6 +176,35 @@ def test_an_edited_title_reaches_the_variation_history(world: World) -> None:
     assert world.get().render_report["variation"] == variation
 
 
+def test_an_edited_title_is_checked_against_the_channels_recent_videos(
+        world: World) -> None:
+    """Variety plan 2026-11-28 §1.4: an edited title was never checked again. It is now
+    compared with channel memory (word sets and format) and the owner is warned; the
+    owner keeps the last word, so the edit is kept."""
+    from plm_platform.pipeline.store import PIPELINE_METADATA
+    from youtube_publishing.storage.models import YOUTUBE_METADATA
+
+    from tests.support.channel_memory_db import seed_upload
+
+    with world.engine.begin() as conn:
+        for schema in ("youtube", "ops"):
+            conn.exec_driver_sql(f"ATTACH DATABASE ':memory:' AS {schema}")
+    YOUTUBE_METADATA.create_all(world.engine)
+    PIPELINE_METADATA.create_all(world.engine)
+    with world.engine.begin() as conn:
+        seed_upload(conn, 1, brand_id="brand_neon", designed=False,
+                    titles=("Deep Work Music | Chillstep for Reading & Writing",))
+    close = world.call(edit_presentation,
+                       title="Deep Work Music | Chillstep for Coding & Writing")
+    warnings = close.render_report["variation"]["title_warnings"]
+    assert close.metadata_candidates[0]["title"] == (
+        "Deep Work Music | Chillstep for Coding & Writing")
+    assert any("template fill" in w for w in warnings)
+    assert any("format" in w for w in warnings)
+    clean = world.call(edit_presentation, title="Quiet hours at the night desk")
+    assert clean.render_report["variation"]["title_warnings"] == []
+
+
 def test_an_owner_art_package_refuses_a_thumbnail_reorder(tmp_path: Path) -> None:
     """The first owner-art thumbnail is the video's picture: putting another first would
     publish a thumbnail that differs from the video (#28). Re-picking goes through

@@ -14,6 +14,7 @@ from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
+from plm_platform.channel_memory import configured_windows, load_channel_memory
 from plm_platform.clock import Clock
 from sqlalchemy.orm import Session
 
@@ -24,6 +25,7 @@ from .domain.enums import PackageStatus, RenderJobStatus
 from .domain.models import MediaPackage, RenderJob
 from .errors import MediaAssemblyError
 from .playlist.intake import fetch_cleared_manifests
+from .playlist.variation import history_from_memory, variation_policy
 from .render_reconciliation import inspect_render_claim, record_claim_inventory
 from .rendering.assembler import (
     AssemblyPipelineResult,
@@ -190,6 +192,11 @@ def assemble_and_persist(session: Session, backend: MediaBackend,
             transition_duration_seconds=request.transition_duration_seconds,
             existing=lambda package_id: get_media_package_by_id(session, package_id),
             catalog_loader=lambda: list_catalog_albums(session, request.brand_id),
+            # Packaging is compared with channel memory: the brand's uploads and runs in
+            # flight, never a cancelled run's package (variety plan 2026-11-28 §1.1).
+            variation_loader=lambda: history_from_memory(
+                load_channel_memory(session, brand_id=request.brand_id)),
+            variation_policy=variation_policy(configured_windows()),
             before_render=_before_render if render_session_factory is not None else None,
             render_attempt=recovery_attempt,
             session_compilation=request.session_compilation,

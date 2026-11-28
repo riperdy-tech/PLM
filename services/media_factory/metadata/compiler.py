@@ -78,12 +78,14 @@ def compile_metadata_and_chapters(
     subgenre: str | None = None,
     seed: str = "",
     recent_titles: Collection[str] = (),
+    recent_skeletons: Collection[str] = (),
 ) -> MetadataCompilationResult:
     """Compile timestamped chapter markers, tracklist, and publishable metadata options.
 
     ``subgenre`` names the genre the titles carry; ``seed`` (the package id) varies the
     formats and activities between videos; ``recent_titles`` are the brand's recent
-    titles, which no new title may be a template fill of."""
+    titles, which no new title may be a template fill of; ``recent_skeletons`` the
+    formats of the latest published titles, which no new title may repeat."""
     # 1. Compile chapters from the final timeline
     chapter_objects: list[Chapter] = []
     chapters_json: list[dict[str, Any]] = []
@@ -138,7 +140,8 @@ def compile_metadata_and_chapters(
         f"{seed}:{a}".encode()).digest())[:3]
     brand_slug = brand_name.lower().replace(" ", "")
     series = series_for(visual_world)
-    chosen = choose_titles(genre=genre, length=length, seed=seed, recent_titles=recent_titles)
+    chosen = choose_titles(genre=genre, length=length, seed=seed, recent_titles=recent_titles,
+                           recent_skeletons=recent_skeletons)
     if not chosen:  # every format is a template fill: the variation check refuses it
         chosen = [f"Deep Work Music | {genre} for {first} & {second}"]
     titles = {f"meta_{letter}": title[:TITLE_MAX_CHARS]
