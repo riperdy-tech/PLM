@@ -1459,6 +1459,36 @@ def dashboard_serve(
 
 
 # ---------------------------------------------------------------------------
+# studio: the host-side Claude director's jobs (variety plan 2026-11-28 §2.7)
+
+studio_app = typer.Typer(help="The Studio's host-side Claude jobs.", no_args_is_help=True)
+
+
+@studio_app.command("propose-seeds")
+def studio_propose_seeds(
+    dry_run: bool = typer.Option(False, "--dry-run",
+                                 help="Show Claude's terms and P1's decisions; write nothing."),
+    force: bool = typer.Option(False, "--force", help="Run even if a run was within 7 days."),
+    days: int = typer.Option(7, help="Read the titles P1 observed in the last N days."),
+) -> None:
+    """Weekly: Claude proposes up to 25 new P1 search terms; P1's validation decides."""
+    from .dashboard.director import director_from_env
+    from .dashboard.director_seeds import run_propose_seeds
+    from .db import scoped_session
+
+    director = director_from_env()
+    if not director.enabled:
+        typer.echo("propose-seeds: the Claude director is off (PLM_STUDIO_DIRECTOR)", err=True)
+        raise typer.Exit(code=1)
+    with scoped_session("market") as session:
+        result = run_propose_seeds(session, director=director, now=SystemClock().now(),
+                                   days=days, dry_run=dry_run, force=force)
+    typer.echo(json.dumps(result, indent=2, default=str))
+    if result.get("error"):
+        raise typer.Exit(code=1)
+
+
+# ---------------------------------------------------------------------------
 # budget: the persisted cost ledger and ceiling (R3, ADR-0033 ``ops``)
 
 budget_app = typer.Typer(
@@ -1682,6 +1712,7 @@ app.add_typer(youtube_app, name="youtube")
 app.add_typer(distribution_app, name="distribution")
 app.add_typer(analytics_app, name="analytics")
 app.add_typer(dashboard_app, name="dashboard")
+app.add_typer(studio_app, name="studio")
 app.add_typer(budget_app, name="budget")
 
 
