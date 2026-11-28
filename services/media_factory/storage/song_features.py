@@ -38,6 +38,7 @@ __all__ = [
     "backfill_song_features",
     "get_song_features",
     "load_past_video_songs",
+    "past_video_songs_or_none",
     "record_song_features",
     "store_song_features",
 ]
@@ -171,6 +172,19 @@ def load_past_video_songs(session: Session, brand_id: str, *, window: int = 10,
             songs={song_id: stored[sha] for song_id, sha in tracks.get(
                 row.playlist_session_id, []) if sha in stored}))
     return tuple(videos)
+
+
+def past_video_songs_or_none(session: Session, brand_id: str, *, window: int = 10,
+                             ) -> tuple[PastVideo, ...] | None:
+    """:func:`load_past_video_songs`, or ``None`` (logged) when the history cannot be
+    read, e.g. before the migration: the warning is advice and must not stop a render.
+    A savepoint keeps the caller's transaction usable."""
+    try:
+        with session.begin_nested():
+            return load_past_video_songs(session, brand_id, window=window)
+    except SQLAlchemyError:
+        logger.warning("song history for %s not readable", brand_id, exc_info=True)
+        return None
 
 
 @dataclass

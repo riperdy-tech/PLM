@@ -23,7 +23,7 @@ produced and stored.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from plm_contracts.seams.c3 import DurationRangeSeconds
 from plm_contracts.seams.c5 import ReleaseManifestPayload
@@ -37,6 +37,7 @@ from ..audio.features import (
     TrackFeatures,
     measure_features,
 )
+from ..audio.song_features import decode_pcm, measure_song_features
 from ..domain.enums import PackageStatus, TransitionType
 from ..domain.models import (
     MediaPackage,
@@ -57,7 +58,7 @@ from ..playlist.catalog import (
 )
 from ..playlist.diversity import check_album_texture
 from ..playlist.sequencer import DEFAULT_SEQUENCING_POLICY, SequencingPolicy
-from ..playlist.sound_variance import check_sound_variance
+from ..playlist.sound_variance import PastVideo, check_sound_variance, nearest_past_songs
 from ..playlist.variation import (
     DEFAULT_VARIATION_POLICY,
     check_upload_variation,
@@ -143,6 +144,7 @@ def assemble_media_package(
     existing: Callable[[str], MediaPackage | None] | None = None,
     catalog_albums: Sequence[CatalogAlbum] | None = None,
     catalog_loader: Callable[[], Sequence[CatalogAlbum]] | None = None,
+    song_history_loader: Callable[[], Sequence[PastVideo] | None] | None = None,
     before_render: Callable[[str, str, str], str] | None = None,
     render_attempt: int = 1,
     session_compilation: bool = False,
@@ -162,6 +164,8 @@ def assemble_media_package(
     sub-style) names the genre the titles carry. Without ``drawn_thumbnails`` (the
     owner's art inbox: the owner's images replace P6's at import) nothing is drawn: the
     stored video background is the package's one placeholder thumbnail, as C6 needs one.
+    ``song_history_loader`` gives the songs of the brand's last uploaded videos for the
+    song-level sound warning (``None`` from it: the history could not be read).
     """
     profile = (render_profile_name if isinstance(render_profile_name, RenderProfile)
                else render_profile(render_profile_name))
@@ -173,12 +177,17 @@ def assemble_media_package(
     # 3-4. Measured features (one recording in memory at a time), then selection and
     # order. Holding every offered recording at once made memory grow with the supply
     # (R5: about 60 cleared tracks for one long playlist, and the render OOM-killed).
+    # One decode per recording for both the sequencing and the per-song features.
     features: dict[str, TrackFeatures] = {}
     for manifest in track_manifests:
-        features[manifest.candidate_id] = measure_features(
-            manifest.candidate_id,
-            store.fetch_verified(manifest.artifact_uri, manifest.artifact_sha256),
-            feature_policy)
+        audio = store.fetch_verified(manifest.artifact_uri, manifest.artifact_sha256)
+        pcm = decode_pcm(audio)
+        track = measure_features(manifest.candidate_id, audio, feature_policy, pcm=pcm)
+        sound = None if pcm is None else measure_song_features(
+            audio, pcm=pcm, sha256=manifest.artifact_sha256,
+            track=track if feature_policy == DEFAULT_FEATURE_POLICY else None)
+        features[manifest.candidate_id] = replace(track, sound=sound)
+        del audio, pcm
     playlist_res = assemble_playlist(
         manifests=track_manifests,
         features=features,
@@ -249,6 +258,21 @@ def assemble_media_package(
                                history=recorded if recorded is not None else ()),
         "coverage": "complete" if recorded is not None else "not_configured",
     }
+    # Variety plan 1.4: each song (and the album) against the last uploaded videos' songs
+    # on the full features; a warning for the owner's review, never a block. A session
+    # compilation reuses released songs on purpose.
+    if session_compilation:
+        texture_report["song_contrast"] = {"mode": "session_compilation"}
+    else:
+        past_songs = song_history_loader() if song_history_loader is not None else None
+        texture_report["song_contrast"] = {
+            **nearest_past_songs(
+                {cid: sound for cid in selected_ids
+                 if (sound := features[cid].sound) is not None},
+                past_songs or (), current_release_manifest_id=rel_id),
+            "coverage": ("not_configured" if song_history_loader is None
+                         else "unavailable" if past_songs is None else "complete"),
+        }
     # Packaging must not feel like the brand's last uploads (growth spec, rank 1): no
     # title may be a template fill of a recent one (the chapters above are the same).
     # A re-render of this release keeps its own titles.

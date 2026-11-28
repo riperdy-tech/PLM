@@ -769,6 +769,20 @@ def test_the_review_shows_which_recent_videos_this_one_sounds_like(tmp_path: Pat
     assert review["packages"][0]["sounds_like"] == []
 
 
+def test_the_review_shows_a_song_that_sounds_like_one_in_a_recent_video(
+        tmp_path: Path) -> None:
+    studio, _ = _studio(tmp_path, [APPROVAL], status="ready_for_publish")
+    base = studio.package
+    song = {"candidate_id": "cand_3", "similarity": 0.97, "nearest_candidate_id": "cand_x",
+            "nearest_media_package_id": "mpkg_old", "nearest_title": "Late Desk"}
+    studio.package = lambda pid: {**base(pid), "render_report": {"album_texture": {
+        "song_contrast": {"song_warnings": [song], "album_warnings": []}}}}
+    (review,) = studio.overview()["reviews"]
+    assert review["packages"][0]["sounds_like"] == [{
+        "media_package_id": "mpkg_old", "title": "Late Desk", "similarity": 0.97,
+        "song_id": "cand_3", "near_song_id": "cand_x"}]
+
+
 def test_a_suno_song_splits_into_its_styles_and_exclude_boxes() -> None:
     """Suno's page has separate Styles and Exclude styles boxes; each gets its own text."""
     block = ("1 ---\nSave as: trk_a-b.wav\nInstrumental: yes\n"

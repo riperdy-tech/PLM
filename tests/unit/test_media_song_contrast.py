@@ -133,6 +133,39 @@ def test_no_history_compares_nothing_and_an_unmeasured_song_is_named() -> None:
     assert report["unmeasured_current"] == ["blank"]
 
 
+def test_the_render_report_carries_the_song_warning_for_the_studio() -> None:
+    from media_factory.audio.song_features import measure_song_features
+
+    from tests.support.media_audio import synth_track
+    from tests.support.media_backend import InMemoryArtifactStore, StandInToolchain
+    from tests.unit.test_media_rendering import _assemble
+
+    store, toolchain = InMemoryArtifactStore(), StandInToolchain()
+    # A past video that used the very first song's recording (as P4 stored it).
+    reused = measure_song_features(synth_track(seconds=4.0, bpm=120.0, tonic=0))
+    past = video(1, {"old_song": reused})
+    result = _assemble(store, toolchain, song_history_loader=lambda: [past])
+    contrast = result.media_package.render_report["album_texture"]["song_contrast"]
+    assert contrast["coverage"] == "complete"
+    assert contrast["compared_videos"] == 1
+    (warning,) = contrast["song_warnings"]
+    assert warning["candidate_id"] == "cand_0"
+    assert warning["nearest_media_package_id"] == "mpkg_1"
+    assert warning["similarity"] == pytest.approx(1.0)
+    assert {s["candidate_id"] for s in contrast["songs"]} == {"cand_0", "cand_1", "cand_2"}
+    # Sequencing saw the full features too.
+    transitions = result.media_package.render_report["sequencing"]["transitions"]
+    assert all("contrast" in t for t in transitions)
+
+    unread = _assemble(InMemoryArtifactStore(), StandInToolchain(),
+                       song_history_loader=lambda: None)
+    report = unread.media_package.render_report["album_texture"]["song_contrast"]
+    assert report["coverage"] == "unavailable" and report["song_warnings"] == []
+    default = _assemble(InMemoryArtifactStore(), StandInToolchain())
+    assert default.media_package.render_report["album_texture"]["song_contrast"][
+        "coverage"] == "not_configured"
+
+
 def test_the_same_recording_again_is_identical() -> None:
     past = history(1)
     report = nearest_past_songs({"again": past[0].songs["v0_s0"]}, past,

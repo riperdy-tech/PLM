@@ -58,6 +58,7 @@ from .storage.repositories import (
     list_catalog_albums,
     list_visual_assets,
 )
+from .storage.song_features import past_video_songs_or_none
 from .thumbnail_art.guide import build_prompts, load_style_guide
 from .thumbnail_art.inbox import write_job
 
@@ -190,6 +191,7 @@ def assemble_and_persist(session: Session, backend: MediaBackend,
             transition_duration_seconds=request.transition_duration_seconds,
             existing=lambda package_id: get_media_package_by_id(session, package_id),
             catalog_loader=lambda: list_catalog_albums(session, request.brand_id),
+            song_history_loader=lambda: past_video_songs_or_none(session, request.brand_id),
             before_render=_before_render if render_session_factory is not None else None,
             render_attempt=recovery_attempt,
             session_compilation=request.session_compilation,
