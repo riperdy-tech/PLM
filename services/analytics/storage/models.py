@@ -55,6 +55,72 @@ class VideoMetricRow(Base):
     observed_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True), nullable=False)
 
 
+class VideoReachDailyRow(Base):
+    """One Reporting API reach day of one video (plan 1.2, revision ``0044b``).
+
+    ``date_str`` is the reach report's own day; a later current revision of the same day
+    replaces the row (``analytics.storage.performance.record_reach_rows``)."""
+
+    __tablename__ = "video_reach_daily"
+    __table_args__ = {"schema": "analytics"}  # noqa: RUF012
+
+    video_id: Mapped[str] = mapped_column(sa.String(64), primary_key=True)
+    date_str: Mapped[str] = mapped_column(sa.String(10), primary_key=True)
+    channel_id: Mapped[str] = mapped_column(sa.String(64), nullable=False)
+    impressions: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+    ctr_ratio: Mapped[Decimal] = mapped_column(sa.Numeric(asdecimal=True), nullable=False)
+    source: Mapped[str] = mapped_column(sa.String(32), nullable=False)
+    observed_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True), nullable=False)
+
+
+class VideoRetentionDailyRow(Base):
+    """One video's retention summary as read on one report day. NULL = not measured.
+
+    The Analytics window is ``window_start..window_end`` (publication to the latest
+    complete day); ``curve_points`` is NULL when the curve could not be read and 0 when
+    YouTube returned none. ``survival_30s_ratio`` is the curve point nearest 30 s (its
+    position in ``survival_30s_at_seconds``), never interpolated."""
+
+    __tablename__ = "video_retention_daily"
+    __table_args__ = {"schema": "analytics"}  # noqa: RUF012
+
+    video_id: Mapped[str] = mapped_column(sa.String(64), primary_key=True)
+    date_str: Mapped[str] = mapped_column(sa.String(10), primary_key=True)
+    channel_id: Mapped[str] = mapped_column(sa.String(64), nullable=False)
+    window_start: Mapped[str] = mapped_column(sa.String(10), nullable=False)
+    window_end: Mapped[str] = mapped_column(sa.String(10), nullable=False)
+    average_percentage_viewed: Mapped[float | None] = mapped_column(sa.Float, nullable=True)
+    duration_seconds: Mapped[float | None] = mapped_column(sa.Float, nullable=True)
+    curve_points: Mapped[int | None] = mapped_column(sa.Integer, nullable=True)
+    survival_30s_ratio: Mapped[float | None] = mapped_column(sa.Float, nullable=True)
+    survival_30s_at_seconds: Mapped[float | None] = mapped_column(sa.Float, nullable=True)
+    source: Mapped[str] = mapped_column(sa.String(32), nullable=False)
+    observed_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True), nullable=False)
+
+
+class VideoVerdictDailyRow(Base):
+    """The daily report's verdict for one video on one report day, with the facts it used.
+
+    ``verdict`` is a ``analytics.evaluation.channel_rules`` label; NULL facts were
+    unknown to the report."""
+
+    __tablename__ = "video_verdicts_daily"
+    __table_args__ = {"schema": "analytics"}  # noqa: RUF012
+
+    video_id: Mapped[str] = mapped_column(sa.String(64), primary_key=True)
+    date_str: Mapped[str] = mapped_column(sa.String(10), primary_key=True)
+    channel_id: Mapped[str] = mapped_column(sa.String(64), nullable=False)
+    verdict: Mapped[str] = mapped_column(sa.String(32), nullable=False)
+    age_days: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+    impressions: Mapped[int | None] = mapped_column(sa.Integer, nullable=True)
+    ctr_pct: Mapped[float | None] = mapped_column(sa.Float, nullable=True)
+    avg_view_minutes: Mapped[float | None] = mapped_column(sa.Float, nullable=True)
+    first_week_impressions: Mapped[int | None] = mapped_column(sa.Integer, nullable=True)
+    wti: Mapped[float | None] = mapped_column(sa.Float, nullable=True)
+    source: Mapped[str] = mapped_column(sa.String(32), nullable=False)
+    observed_at: Mapped[datetime] = mapped_column(sa.DateTime(timezone=True), nullable=False)
+
+
 class TrackMetricRow(Base):
     """One distributor statement line per (ISRC, period): an incremental amount."""
 
