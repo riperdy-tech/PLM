@@ -752,7 +752,7 @@ class Studio:
                 letter=str(v.get("variant_key") or "").removeprefix("art_").upper(),
                 style_id=str(v.get("style_id")), label=str(style.get("label") or v.get("style_id")),
                 look=str(style.get("look") or v.get("style_id")), prompt=str(v.get("prompt")),
-                text=str(v.get("text")), phrases=tuple(style.get("texts") or ())))
+                text=str(v.get("text"))))
         songs: list[str] = []
         if self.store is not None and run.get("experiment_id"):
             songs = recorded_prompts([inbox for _, inbox in self.paths.music_inboxes()],

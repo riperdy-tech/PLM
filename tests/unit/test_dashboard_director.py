@@ -355,6 +355,11 @@ def test_the_cli_answer_is_read_from_its_structured_output() -> None:
     reply = parse_cli_output(out, 0, "")
     assert reply.answer == {"subgenre": "x", "reason": "y"}
     assert reply.model == "claude-sonnet-test"
+    helper_first = json.dumps({"type": "result", "is_error": False, "result": "",
+                               "structured_output": {"x": 1}, "modelUsage": {
+                                   "claude-haiku-test": {"outputTokens": 40},
+                                   "claude-sonnet-test": {"outputTokens": 900}}})
+    assert parse_cli_output(helper_first, 0, "").model == "claude-sonnet-test"
     with pytest.raises(DirectorUnavailable, match="usage"):
         parse_cli_output(json.dumps({"type": "result", "is_error": True,
                                      "result": "Claude usage limit reached"}), 1, "")
@@ -471,6 +476,9 @@ def test_claude_writes_the_three_picture_prompts_once(tmp_path: Path) -> None:
     assert template["variants"][1]["prompt"][:60] in sent  # the template, to move away from
     assert old["variants"][0]["text"] in sent and old["title"] in sent  # the last video
     assert "Downtempo synth" in sent
+    # A/B/C are tested against each other: only A is set in the video's world.
+    assert "only A is set in the video's visual world" in call["system"]
+    assert sent.count("outside the video's visual world") == 2
     job = json.loads((art / PKG / "job.json").read_text(encoding="utf-8"))
     assert job["written_by"] == "claude" and job["director"]["model"] == "claude-test-model"
     assert "dawn valley" in job["director"]["review"]
