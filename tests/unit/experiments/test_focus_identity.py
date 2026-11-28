@@ -151,22 +151,29 @@ def test_the_chosen_sub_style_skips_the_recent_videos() -> None:
 
 
 def test_nine_consecutive_genre_less_videos_use_all_nine_sub_styles() -> None:
-    """Over HTTP and the experiments DB: each new focus experiment reads the previous ones,
-    so nine in a row never repeat a sub-style."""
+    """Over HTTP and the shared DB: each new focus experiment reads the previous runs from
+    channel memory (still in flight here), so nine in a row never repeat a sub-style."""
     from experiments.api.app import create_app
     from experiments.config import load_experiments_settings
     from fastapi.testclient import TestClient
     from plm_platform.config import load_settings
     from sqlalchemy.orm import sessionmaker
 
-    from tests.support.experiments_db import create_experiments_engine
+    from tests.support.channel_memory_db import create_memory_engine, insert_row
     from tests.unit.experiments.test_api_endpoints import ENV_WITH_TOKEN
 
     settings = load_experiments_settings(platform=load_settings(env=dict(ENV_WITH_TOKEN)))
-    factory = sessionmaker(bind=create_experiments_engine(static_pool=True))
+    engine = create_memory_engine()
+    factory = sessionmaker(bind=engine)
     client = TestClient(create_app(session_factory=factory, settings=settings))
     chosen = []
     for index in range(9):
+        with engine.begin() as conn:  # the pipeline started the run before P3 designs it
+            insert_row(conn, "ops", "pipeline_runs", workflow_id=f"wf-{index}",
+                       directive_id=f"dir_rotation_{index}", brand_id="longform_signal",
+                       state="RESEARCHED", last_sequence=1,
+                       created_at=FIXED_NOW.replace(minute=index),
+                       updated_at=FIXED_NOW.replace(minute=index))
         wire = ProductionDirectivePayload.build(**directive_fields(
             directive_id=f"dir_rotation_{index}", decision_id=f"dec_rotation_{index}",
             brief={"use_case": ["study_focus"], "vocal_mode": "instrumental"},

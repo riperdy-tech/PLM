@@ -118,11 +118,14 @@ def build_router(
             repositories.lock_experiment_design(session)
             try:
                 genre = brief_genre(adapted)[0]
+                history = repositories.design_history(
+                    session, directive_id=adapted.directive_id, genre=genre)
                 base_genome = build_genome_from_directive(
                     adapted,
-                    recent_subgenres=repositories.recent_subgenres(session, genre=genre),
-                    recent_visual_worlds=repositories.recent_visual_worlds(
-                        session, genre=genre))
+                    recent_subgenres=history.subgenres,
+                    recent_visual_worlds=history.visual_worlds,
+                    # Manual supply designs the control only: rotate what it would hold.
+                    recent_packaging=history.packaging if settings.manual_supply else None)
                 exp = design_experiment(
                     adapted,
                     base_genome,
@@ -350,6 +353,9 @@ def build_router(
                     track_duration_range=(DurationRangeSeconds(
                         min_seconds=MANUAL_TRACK_SECONDS[0], max_seconds=MANUAL_TRACK_SECONDS[1])
                         if settings.manual_supply else None),
+                    recent_arrangements=repositories.recent_arrangements(
+                        session, brand_id=req.brand_id, subgenre=genome.subgenre,
+                        experiment_id=experiment_id),
                 )
             except ExperimentStateError as err:
                 raise HTTPException(status_code=409, detail=err.error.model_dump()) from err

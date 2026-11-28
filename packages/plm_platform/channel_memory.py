@@ -194,6 +194,7 @@ class VideoMemory:
     at: datetime
     """When it was published (uploaded) or its run started (in flight)."""
     experiment_id: str | None = None
+    directive_id: str | None = None
     workflow_id: str | None = None
     media_package_id: str | None = None
     release_manifest_id: str | None = None
@@ -476,6 +477,7 @@ def _uploaded(conn: Connection, brand_id: str | None) -> list[VideoMemory]:
             state="uploaded", brand_id=str(row["brand_id"]),
             at=_utc(row["published_at"]) or datetime.min.replace(tzinfo=UTC),
             experiment_id=str(row["experiment_id"]),
+            directive_id=str(row["production_directive_id"]),
             workflow_id=runs.get(str(row["production_directive_id"])),
             media_package_id=str(row["media_package_id"]),
             release_manifest_id=str(row["release_manifest_id"]),
@@ -577,7 +579,8 @@ def _in_flight(conn: Connection, brand_id: str | None,
         memory.append(VideoMemory(
             state="in_flight", brand_id=str(run["brand_id"]),
             at=_utc(run["created_at"]) or datetime.min.replace(tzinfo=UTC),
-            experiment_id=experiment, workflow_id=str(run["workflow_id"]),
+            experiment_id=experiment, directive_id=str(run["directive_id"]),
+            workflow_id=str(run["workflow_id"]),
             media_package_id=None if package is None else str(package["media_package_id"]),
             release_manifest_id=(None if package is None
                                  else str(package["release_manifest_id"])),
