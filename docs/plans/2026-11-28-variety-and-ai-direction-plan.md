@@ -136,6 +136,15 @@ Use the existing listening-review tools: the owner labels ~40 song pairs (simila
 by rhythm, melody, instruments, structure); fit the warning percentiles and the sequencing
 weight to the labels; Sonnet summarises the labels into rules of thumb for 2.2.
 
+Built 2026-11-29. The owner opens **Studio → "Listen and label song pairs"** (`#studio/listen`):
+pairs of songs from uploaded or ready videos, stratified near / middle / far and within / across
+videos (`media_factory.audio.pair_listening`), distances hidden; answers go to
+`data/listening-labels.json` (append-only, `PLM_LISTENING_LABELS_FILE`). `plm media
+fit-sound-policy` reports the fit (Youden threshold, leave-one-out and untuned accuracy) and
+`--apply` (30+ labels) writes `data/sound-policy.json` (`PLM_SOUND_POLICY_FILE`, format in
+`media_factory.playlist.sound_policy`), which P6 loads at each assembly; its version is in the
+render report. `label_summary_facts()` gives the per-aspect counts for the director.
+
 ## Order and size
 
 | Step | Size | Depends on |

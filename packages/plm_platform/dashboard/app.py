@@ -46,6 +46,7 @@ from .actions import (
     ReviewerConfig,
     TemporalSignaller,
 )
+from .listening import ListeningReview, build_listening
 from .live import VIEW_NAMES, LiveDashboard
 from .orchestrator import DemoOrchestrator
 from .service import DEMO_DATA_SOURCE, DashboardService, UnknownCaseError
@@ -221,6 +222,7 @@ def create_live_app(
     *,
     platform: Settings | None = None,
     studio: Studio | None = None,
+    listening: ListeningReview | None = None,
 ) -> FastAPI:
     """The live dashboard. ``platform=None`` keeps every mutating route closed (503)."""
     app = _base_app(
@@ -299,6 +301,8 @@ def create_live_app(
 
     if studio is not None:
         _studio_routes(app, studio, require_token)
+    if listening is not None:
+        _listening_routes(app, listening, require_token)
     _serve_static(app, LIVE_STATIC_DIR, token=(
         None if platform is None or platform.service_token is None else page_secret))
     return app
@@ -593,6 +597,41 @@ def _studio_routes(app: FastAPI, studio: Studio, require_token: Any) -> None:
         return result
 
 
+class ListeningLabelBody(BaseModel):
+    pair_id: str = Field(max_length=64)
+    a: str = Field(pattern=r"^[0-9a-f]{64}$", description="song A's SHA-256")
+    b: str = Field(pattern=r"^[0-9a-f]{64}$", description="song B's SHA-256")
+    overall: str = Field(description="similar or different")
+    aspects: dict[str, str] = Field(
+        description="rhythm, melody, instrumentation, structure: similar, different or unsure")
+
+
+def _listening_routes(app: FastAPI, listening: ListeningReview, require_token: Any) -> None:
+    """The Studio's listening page (``dashboard.listening``, variety plan phase 3)."""
+
+    def guarded(call: Callable[[], Any]) -> Any:
+        try:
+            return call()
+        except ActionRefused as refused:
+            raise _http(refused) from None
+
+    @app.get("/api/studio/listening")
+    async def listening_queue() -> dict[str, Any]:
+        return {"data_source": LIVE_DATA_SOURCE,
+                **await asyncio.to_thread(guarded, listening.queue)}
+
+    @app.get("/api/studio/listening/audio/{sha256}")
+    async def listening_audio(sha256: str, request: Request) -> Response:
+        data = await asyncio.to_thread(guarded, lambda: listening.audio(sha256))
+        return _range(request, data, "audio/wav")
+
+    @app.post("/api/studio/listening/labels", dependencies=[Depends(require_token)])
+    async def listening_label(body: ListeningLabelBody) -> dict[str, Any]:
+        result: dict[str, Any] = await asyncio.to_thread(guarded, lambda: listening.label(
+            body.pair_id, body.a, body.b, body.overall, body.aspects))
+        return result
+
+
 def build_live_components(
     platform: Settings | None,
     *,
@@ -748,4 +787,5 @@ def create_app(
     token = (None if platform is None or platform.service_token is None
              else platform.service_token.get_secret_value())
     studio = build_studio(platform, live, actions, PhaseApis(urls, token=token), urls)
-    return create_live_app(live, actions, platform=platform, studio=studio)
+    return create_live_app(live, actions, platform=platform, studio=studio,
+                           listening=build_listening(platform))
