@@ -7,6 +7,7 @@ from pathlib import Path
 
 import typer
 import uvicorn
+from media_factory.storage.song_features import record_song_features
 from plm_platform.clock import SystemClock
 from plm_platform.config import load_settings
 from plm_platform.db import session_factory as platform_session_factory
@@ -69,7 +70,8 @@ def cli_generate(
     session = factory()
 
     adapter = get_provider_adapter(provider)
-    engine = GenerationEngine(clock=clock, storage=storage, default_provider_id=provider)
+    engine = GenerationEngine(clock=clock, storage=storage, default_provider_id=provider,
+                              song_features=record_song_features)
 
     try:
         result = engine.execute_plan(

@@ -13,18 +13,38 @@ and R&B albums the owner found too alike were 0.94-0.97 apart; the focus videos
 
 It never blocks: the result rides in the render report and the Studio shows it at the
 owner's review, because whether two videos are too alike is the owner's call.
+
+**Richer fingerprint (variety plan 1.4, 2026-11-28).** :func:`nearest_past_songs` compares
+each new song with every song of the brand's last :attr:`SongContrastPolicy.window`
+*uploaded* videos on the full per-song features (:mod:`..audio.song_features`), and the
+album's centroid with each past album's. Both warn against the channel's own history,
+not a fixed number: a song warns when its nearest past song is closer than
+:attr:`SongContrastPolicy.warn_percentile` of the past songs' own nearest-other-video
+similarities (the like-for-like reference: a new song is also scored by its nearest
+neighbour); an album when its nearest past album is closer than that percentile of the
+past albums' own nearest-other-album similarities. With too little history the fixed
+fallback applies. By construction about one song in a hundred warns at the 99th percentile
+(each song is its own comparison); the album warning is one comparison per video. Still
+warn-only: near-copies stay blocked by :mod:`.catalog` as before.
 """
 
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+import numpy as np
+
+from ..audio.song_features import SongAudioFeatures, centroid, distance_matrix
 from .catalog import CatalogAlbum
 
-__all__ = ["DEFAULT_SOUND_VARIANCE_POLICY", "SoundVariancePolicy", "check_sound_variance"]
+__all__ = [
+    "DEFAULT_SONG_CONTRAST_POLICY", "DEFAULT_SOUND_VARIANCE_POLICY", "PastVideo",
+    "SongContrastPolicy", "SoundVariancePolicy", "check_sound_variance",
+    "nearest_past_songs",
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,3 +112,145 @@ def check_sound_variance(current_tracks: object, *, current_release_manifest_id:
         if similarity >= policy.too_similar:
             report["too_similar"].append(entry)
     return report
+
+
+@dataclass(frozen=True, slots=True)
+class SongContrastPolicy:
+    """Declared, untuned thresholds of the song and album comparison (plan phase 3 fits
+    them to the owner's labels)."""
+
+    version: str = "song-contrast-v1"
+    window: int = 10
+    """Uploaded videos compared, newest first."""
+    warn_percentile: float = 99.0
+    """99th, not 95th: about one song in a hundred warns, so a normal ~15-song video
+    usually shows none (plan 2026-11-28: no warning in normal runs)."""
+    min_reference_videos: int = 3
+    """Fewer past videos with measured songs than this: the fixed fallback applies."""
+    min_reference_values: int = 20
+    """Fewer reference song similarities than this: the fixed fallback applies."""
+    fallback_similarity: float = 0.95
+    """``1 - distance`` at or above which a song or album warns without enough history
+    (synthetic near-copies measure about 0.955, different songs 0.64-0.83)."""
+
+
+DEFAULT_SONG_CONTRAST_POLICY = SongContrastPolicy()
+
+
+@dataclass(frozen=True, slots=True)
+class PastVideo:
+    """One uploaded video's songs and their measured features (by candidate id)."""
+
+    media_package_id: str
+    release_manifest_id: str
+    title: str | None
+    songs: Mapping[str, SongAudioFeatures]
+
+
+def _threshold(reference: list[float], *, videos: int, minimum_values: int,
+               policy: SongContrastPolicy) -> tuple[float, str]:
+    if videos < policy.min_reference_videos or len(reference) < minimum_values:
+        return policy.fallback_similarity, "fixed_fallback"
+    return float(np.percentile(reference, policy.warn_percentile)), "channel_percentile"
+
+
+def _rank(value: float, reference: list[float]) -> float | None:
+    if not reference:
+        return None
+    return round(100.0 * sum(r < value for r in reference) / len(reference), 1)
+
+
+def nearest_past_songs(current: Mapping[str, SongAudioFeatures],
+                       history: Sequence[PastVideo], *, current_release_manifest_id: str,
+                       policy: SongContrastPolicy = DEFAULT_SONG_CONTRAST_POLICY,
+                       ) -> dict[str, Any]:
+    """Each new song's nearest song in the last uploaded videos (``history`` newest
+    first) and the album's similarity to each of them, with the warnings (see the module
+    docstring). Similarity is ``1 - distance``; nothing here blocks."""
+    past = [v for v in history if v.release_manifest_id != current_release_manifest_id
+            and v.songs][:policy.window]
+    owners = [(index, video, song_id) for index, video in enumerate(past)
+              for song_id in sorted(video.songs)]
+    current_ids = sorted(current)
+    everything = ([current[i] for i in current_ids]
+                  + [video.songs[song_id] for _, video, song_id in owners])
+    similarity = 1.0 - distance_matrix(everything)
+    first = len(current_ids)
+    video_of = np.array([index for index, _, _ in owners], dtype=int)
+
+    # Reference: every past song's nearest song in another past video.
+    reference: list[float] = []
+    for row, (index, _, _) in enumerate(owners):
+        others = similarity[first + row, first:][video_of != index]
+        others = others[~np.isnan(others)]
+        if len(others):
+            reference.append(float(others.max()))
+    song_threshold, song_basis = _threshold(
+        reference, videos=len(past), minimum_values=policy.min_reference_values,
+        policy=policy)
+
+    songs: list[dict[str, Any]] = []
+    unmeasured: list[str] = []
+    for row, candidate_id in enumerate(current_ids):
+        values = similarity[row, first:]
+        if not len(values):
+            continue
+        if bool(np.all(np.isnan(values))):
+            unmeasured.append(candidate_id)
+            continue
+        best = int(np.nanargmax(values))
+        _, video, near_id = owners[best]
+        value = float(values[best])
+        songs.append({
+            "candidate_id": candidate_id, "similarity": round(value, 4),
+            "nearest_media_package_id": video.media_package_id,
+            "nearest_title": video.title, "nearest_candidate_id": near_id,
+            "percentile_rank": _rank(value, reference),
+            "warn": value >= song_threshold,
+        })
+
+    # Albums: the centroid of each video's songs, against every past album.
+    albums: list[dict[str, Any]] = []
+    album_reference: list[float] = []
+    album_threshold, album_basis = policy.fallback_similarity, "fixed_fallback"
+    if current and past:
+        centroids = [centroid([current[i] for i in current_ids])] + [
+            centroid([v.songs[s] for s in sorted(v.songs)]) for v in past]
+        album_similarity = 1.0 - distance_matrix(centroids)
+        # Like the songs: each past album's nearest other past album.
+        for i in range(1, len(centroids)):
+            others = np.delete(album_similarity[i, 1:], i - 1)
+            others = others[~np.isnan(others)]
+            if len(others):
+                album_reference.append(float(others.max()))
+        album_threshold, album_basis = _threshold(
+            album_reference, videos=len(past), minimum_values=policy.min_reference_videos,
+            policy=policy)
+        mine = album_similarity[0, 1:]
+        nearest = None if bool(np.all(np.isnan(mine))) else int(np.nanargmax(mine))
+        for index, video in enumerate(past):
+            value = float(mine[index])
+            if math.isnan(value):
+                continue
+            albums.append({"media_package_id": video.media_package_id, "title": video.title,
+                           "similarity": round(value, 4),
+                           "percentile_rank": _rank(value, album_reference),
+                           "warn": index == nearest and value >= album_threshold})
+    return {
+        "policy_version": policy.version,
+        "window": policy.window,
+        "warn_percentile": policy.warn_percentile,
+        "compared_videos": len(past),
+        "compared_songs": len(owners),
+        "song_threshold": round(song_threshold, 4),
+        "song_threshold_basis": song_basis,
+        "song_reference_values": len(reference),
+        "songs": songs,
+        "song_warnings": [s for s in songs if s["warn"]],
+        "album_threshold": round(album_threshold, 4),
+        "album_threshold_basis": album_basis,
+        "album_reference_values": len(album_reference),
+        "albums": albums,
+        "album_warnings": [a for a in albums if a["warn"]],
+        "unmeasured_current": unmeasured,
+    }

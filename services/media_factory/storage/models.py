@@ -137,6 +137,18 @@ render_recovery_evidence_table = sa.Table(
     ),
 )
 
+# Variety plan 1.3: one row of measured features per recording (by its SHA-256) and
+# extractor version (:mod:`media_factory.audio.song_features`); written once, never edited.
+song_audio_features_table = sa.Table(
+    "song_audio_features",
+    MEDIA_METADATA,
+    sa.Column("sha256", sa.String(64), primary_key=True),
+    sa.Column("extractor_version", sa.String(32), primary_key=True),
+    sa.Column("features_json", sa.JSON, nullable=False),
+    sa.Column("measured_by", sa.String(32), nullable=False),
+    sa.Column("measured_at", sa.DateTime(timezone=True), nullable=False),
+)
+
 media_packages_table = sa.Table(
     "media_packages",
     MEDIA_METADATA,

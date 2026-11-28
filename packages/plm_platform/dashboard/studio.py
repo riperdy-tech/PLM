@@ -341,7 +341,18 @@ def _sounds_like(pkg: Mapping[str, Any]) -> list[dict[str, Any]]:
     texture = report.get("album_texture") if isinstance(report, dict) else None
     variance = texture.get("sound_variance") if isinstance(texture, dict) else None
     found = variance.get("too_similar") if isinstance(variance, dict) else None
-    return [dict(f) for f in found if isinstance(f, dict)] if isinstance(found, list) else []
+    close = [dict(f) for f in found if isinstance(f, dict)] if isinstance(found, list) else []
+    # The richer check (``album_texture.song_contrast``): the album, then single songs.
+    contrast = texture.get("song_contrast") if isinstance(texture, dict) else None
+    contrast = contrast if isinstance(contrast, dict) else {}
+    for w in [*(contrast.get("album_warnings") or []), *(contrast.get("song_warnings") or [])]:
+        if isinstance(w, dict):
+            close.append({"media_package_id": w.get("media_package_id")
+                          or w.get("nearest_media_package_id"),
+                          "title": w.get("title") or w.get("nearest_title"),
+                          "similarity": w.get("similarity"), "song_id": w.get("candidate_id"),
+                          "near_song_id": w.get("nearest_candidate_id")})
+    return close
 
 @dataclass
 class Studio:
