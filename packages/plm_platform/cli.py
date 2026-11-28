@@ -1390,7 +1390,8 @@ dashboard_app = typer.Typer(
     ),
     no_args_is_help=False,
 )
-studio_app = typer.Typer(help="The Studio's Claude director (host side, read-only).")
+studio_app = typer.Typer(help="The Studio's host-side Claude director jobs.",
+                         no_args_is_help=True)
 
 
 @studio_app.command(name="reflect")
@@ -1505,9 +1506,6 @@ def dashboard_serve(
 
 # ---------------------------------------------------------------------------
 # studio: the host-side Claude director's jobs (variety plan 2026-11-28 §2.7)
-
-studio_app = typer.Typer(help="The Studio's host-side Claude jobs.", no_args_is_help=True)
-
 
 @studio_app.command("propose-seeds")
 def studio_propose_seeds(
