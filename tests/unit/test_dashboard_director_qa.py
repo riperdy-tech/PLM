@@ -95,7 +95,7 @@ def test_claude_explains_the_holds_measurements_once_per_case(tmp_path: Path) ->
 
 
 @pytest.mark.parametrize("failure", [
-    DirectorUnavailable("timeout", "no answer in 180 s"),
+    DirectorUnavailable("invalid_json", "not JSON"),
     {**GOOD, "explanation": "Safe to publish, no need to listen."},
 ])
 def test_without_a_usable_answer_p5s_own_words_are_shown(tmp_path: Path, failure: Any) -> None:

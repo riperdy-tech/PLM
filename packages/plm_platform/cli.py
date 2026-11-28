@@ -1390,6 +1390,32 @@ dashboard_app = typer.Typer(
     ),
     no_args_is_help=False,
 )
+studio_app = typer.Typer(help="The Studio's Claude director (host side, read-only).")
+
+
+@studio_app.command(name="reflect")
+def studio_reflect() -> None:
+    """Write today's reflection now (once a day, variety plan 2.5): Claude reads every
+    live video's results against the channel's median and says what the next videos
+    should keep and change. Stored in data/director/reflections.jsonl; touches no phase."""
+    from .dashboard.studio import reflect_once
+
+    entry = reflect_once()
+    if entry is None:
+        typer.echo("studio reflect: no reflection (no live video yet, or Claude gave "
+                   "nothing usable; see data/director/log.jsonl)", err=True)
+        raise typer.Exit(code=1)
+    if not entry.get("note"):
+        typer.echo(f"studio reflect: {entry['date']}: refused ({entry.get('reason')})",
+                   err=True)
+        raise typer.Exit(code=1)
+    typer.echo(f"{entry['date']}: {entry['note']}")
+    for label in ("keep", "change"):
+        for point in entry.get(label) or []:
+            typer.echo(f"  {label}: {point}")
+    for item in entry.get("evidence") or []:
+        typer.echo(f"  evidence: {item['video_id']} {item['metric']} {item['value']} "
+                   f"({item['vs_median']} vs median)")
 
 _DEMO_OPTION_HELP = "Serve the fixed demo data and scripted playback instead of live data"
 _REVIEWERS_OPTION_HELP = (

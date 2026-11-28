@@ -632,6 +632,7 @@ function statusBadge(p) {
 
 let styleSelect = null;
 let lengthSelect = null;
+let useBrief = false;  // the owner clicked "Use Claude's brief" (kept across redraws)
 function styleName(styles, id) { return (styles.labels || {})[id] || id || 'no sub-style'; }
 
 function startCard(s) {
@@ -659,13 +660,31 @@ function startCard(s) {
     return Number.isInteger(value) && value >= minMinutes && value <= maxMinutes ? value : null;
   };
   // Owner 2026-11-27: Claude advises (from P2's list only), the owner chooses.
+  // Variety plan 2.1: the advice is a whole brief; "Use Claude's brief" sends its world,
+  // thumbnail style, motion and concept with the run (P3 checks them again).
   const suggestion = styles.suggestion || null;
   let advice = null;
   if (suggestion && suggestion.state === 'ready' && (styles.available || []).includes(suggestion.subgenre)) {
-    advice = h('div', { class: 'row-actions' }, h('strong', {}, 'Claude suggests'),
-      h('button', { class: 'btn', type: 'button', title: 'Select this style',
-        onclick: () => { styleSelect.value = suggestion.subgenre; } }, styleName(styles, suggestion.subgenre)),
-      h('span', { class: 'muted' }, suggestion.reason || ''));
+    if (useBrief && styleSelect.value !== suggestion.subgenre) useBrief = false;
+    const status = h('span', { class: 'muted' }, useBrief ? 'Using Claude\'s brief.' : '');
+    styleSelect.addEventListener('change', () => { useBrief = false; status.textContent = ''; });
+    const words = (id) => (id || '').replace(/_/g, ' ');
+    const parts = [['World', words(suggestion.world)], ['Thumbnail style', words(suggestion.thumbnail_style)],
+      ['Motion', words(suggestion.motion_profile)], ['Concept', suggestion.concept],
+      ['Do differently', suggestion.differently]].filter(([, v]) => v);
+    const refused = Object.entries(suggestion.refused || {});
+    advice = h('div', { class: 'brief' },
+      h('div', { class: 'row-actions' }, h('strong', {}, 'Claude suggests'),
+        h('button', { class: 'btn', type: 'button', title: 'Select this style only',
+          onclick: () => { styleSelect.value = suggestion.subgenre; useBrief = false; status.textContent = ''; } },
+          styleName(styles, suggestion.subgenre)),
+        h('button', { class: 'btn btn-ok', type: 'button', title: 'Select this style and send the whole brief with the run',
+          onclick: () => { styleSelect.value = suggestion.subgenre; useBrief = true; status.textContent = 'Using Claude\'s brief.'; } },
+          'Use Claude\'s brief'),
+        status),
+      h('p', { class: 'muted' }, suggestion.reason || ''),
+      parts.length ? h('ul', {}, parts.map(([k, v]) => h('li', {}, h('strong', {}, `${k}: `), v))) : null,
+      refused.length ? h('p', { class: 'muted' }, `Left out: ${refused.map(([k, v]) => `${k} (${v})`).join('; ')}`) : null);
   } else if (suggestion && suggestion.state === 'thinking') {
     advice = h('p', { class: 'muted' }, 'Claude is looking at the last videos to suggest a style...');
   }
@@ -692,7 +711,7 @@ function startCard(s) {
   const start = (label, music) => actionButton(`Start with ${label} prompts`, 'btn-ok big',
     () => authedSend('/api/studio/start', 'POST', JSON.stringify({
       music, subgenre: styleSelect.value || null, length: `${lengthSelect.value.trim()}m`,
-      request_id: `${requestId}-${music}` }), 'application/json'),
+      request_id: `${requestId}-${music}`, use_brief: useBrief }), 'application/json'),
     { confirm: () => `Start a new ${lengthSelect.value}-minute video, style: ${styleSelect.selectedOptions[0].textContent}, song prompts for ${label}?`,
       busy: 'Asking P2 for the next video and starting it...' });
   return h('section', { class: 'step' },
@@ -724,12 +743,26 @@ function projectRow(p) {
       onclick: (e) => e.stopPropagation() }, ` YouTube ${statsText(p.youtube) || '✓'}`) : null));
 }
 
+// Variety plan 2.5: Claude's daily look at the live videos against the channel's median.
+function reflectionCard(r) {
+  if (!r || !r.note) return null;
+  const list = (title, items) => (items || []).length
+    ? h('div', {}, h('strong', {}, title), h('ul', {}, items.map((x) => h('li', {}, x)))) : null;
+  return h('section', { class: 'step' },
+    h('h2', {}, `Next videos should... (Claude, ${r.date || ''})`),
+    h('p', {}, r.note),
+    list('Keep', r.keep), list('Change', r.change),
+    (r.evidence || []).length ? h('details', { 'data-key': 'reflection-evidence' }, h('summary', {}, 'Evidence'),
+      h('ul', {}, r.evidence.map((e) => h('li', {}, `${e.video_id}: ${e.metric} ${e.value} (${e.vs_median} vs median)`)))) : null);
+}
+
 function listPage(data) {
   const projects = data.projects || [];
   const active = projects.filter((p) => !p.finished);
   const done = projects.filter((p) => p.finished);
   return h('div', {},
     alertBanner(projects),
+    reflectionCard((data.overview || {}).reflection),
     startCard(data.overview || {}),
     h('section', { class: 'step' }, h('h2', {}, `Projects in progress (${active.length})`),
       active.length ? active.map(projectRow) : h('p', { class: 'muted' }, 'Nothing in progress. Start a video above.')),

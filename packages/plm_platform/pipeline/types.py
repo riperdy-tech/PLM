@@ -69,6 +69,10 @@ class PipelineOptions:
     music_provider: str | None = None
     """The P4 provider that makes this run's songs (``suno_manual`` or
     ``flow_music_manual``, the owner's choice at Start); ``None``: P4's default."""
+    video_direction: dict[str, str] | None = None
+    """The owner's video brief chosen at Start (variety plan 2026-11-28 §2.1): world,
+    thumbnail family, motion profile and concept for P3, which honours each only when it
+    fits its template and recent rules. ``None``: P3 chooses."""
     require_publish_approval: bool = True
     """Hold every package as ``PUBLISH_APPROVAL_AWAITED`` before the upload step until the
     owner approves it (owner decision 2026-11-05)."""

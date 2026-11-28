@@ -15,7 +15,8 @@ from typing import Any
 
 from .director import Director, DirectorUnavailable, _write_atomic
 
-__all__ = ["failure_reason", "read_once", "start_once", "store_once", "stored_path"]
+__all__ = ["failure_reason", "read_once", "retry_if_transient", "start_once", "store_once",
+           "stored_path"]
 
 
 def stored_path(director: Director | None, kind: str, name: str) -> Path | None:
@@ -61,3 +62,15 @@ def start_once(director: Director, key: str, job: Callable[[], None]) -> bool:
 def failure_reason(exc: BaseException) -> str:
     return (f"{exc.reason}: {exc.detail}" if isinstance(exc, DirectorUnavailable)
             else f"{type(exc).__name__}: {exc}")[:300]
+
+
+def retry_if_transient(director: Director, key: str, exc: BaseException) -> bool:
+    """A failure Claude may not repeat (timeout, usage limit, CLI missing, daily cap) is
+    not stored: the job is asked again on a later pass, as the director's own requests
+    are (variety plan 1.7). Whether it was transient."""
+    from .director import TRANSIENT
+
+    if isinstance(exc, DirectorUnavailable) and exc.reason in TRANSIENT:
+        director._retry_later(key)
+        return True
+    return False

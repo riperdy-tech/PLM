@@ -317,7 +317,8 @@ def materialize_package(
         title_spec_id=ttl_id,
         experiment_id=experiment.experiment_id,
         title_archetype=effective_genome.title_archetype,
-        formatting_pattern=video_concept(
+        # The owner's concept from the Studio's brief (plan §2.1), else the built one.
+        formatting_pattern=experiment.video_concept or video_concept(
             effective_genome,
             track_specs[0].creative_latitude["track_arrangement"].get("scene")
             if track_specs else None),

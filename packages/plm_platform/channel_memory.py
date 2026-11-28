@@ -471,6 +471,9 @@ def load_sound_fingerprints(conn: Connection,
     newest: dict[str, tuple[str, Mapping[str, Any]]] = {}
     for stored in found:
         features = _loads(stored["features_json"])
+        if isinstance(features, Mapping) and isinstance(features.get("scalars"), Mapping):
+            # P6's stored form (``SongAudioFeatures.to_json``): vectors and scalars apart.
+            features = {**(features.get("vectors") or {}), **features["scalars"]}
         version = str(stored["extractor_version"])
         if isinstance(features, Mapping) and version >= newest.get(
                 str(stored["sha256"]), ("", {}))[0]:

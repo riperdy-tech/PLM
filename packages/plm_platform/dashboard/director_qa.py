@@ -22,7 +22,14 @@ from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any, Final
 
 from .director import _URL, Director, DirectorUnavailable
-from .director_jobs import failure_reason, read_once, start_once, store_once, stored_path
+from .director_jobs import (
+    failure_reason,
+    read_once,
+    retry_if_transient,
+    start_once,
+    store_once,
+    stored_path,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -130,6 +137,10 @@ def _job(director: Director, key: str, path: Path, hold: Mapping[str, Any],
                       seconds=round(time.monotonic() - began, 1))
     except Exception as exc:  # noqa: BLE001 - P5's own words are shown instead
         reason = failure_reason(exc)
+        if retry_if_transient(director, key, exc):
+            director._log(what="qa_summary", key=key, ok=False, fallback=reason,
+                          model=director.model, retry=True)
+            return
         explanation, hints = _template(reason_code, measured)
         try:
             store_once(path, {**base, "written_by": "template", "model": director.model,

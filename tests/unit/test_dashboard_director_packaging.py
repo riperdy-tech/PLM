@@ -228,7 +228,7 @@ def test_bad_description_lines_keep_p6s_lines(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("failure", [
-    DirectorUnavailable("timeout", "no answer in 180 s"),
+    DirectorUnavailable("invalid_json", "not JSON"),
     {"titles": "not a list", "description_lines": [], "review": ""},
 ])
 def test_when_claude_fails_p6s_titles_stay_and_nothing_is_offered(tmp_path: Path,
@@ -304,3 +304,19 @@ def test_the_thumbnail_brief_reads_channel_memory_and_new_art_notes(tmp_path: Pa
     job = json.loads((art / PKG / "job.json").read_text(encoding="utf-8"))
     assert job["written_by"] == "claude"  # the thumbnail director's checks still decide
     assert [v["written_by"] for v in job["variants"]] == ["claude"] * 3
+
+
+def test_a_transient_failure_is_asked_again_later(tmp_path: Path) -> None:
+    """Variety plan 1.7: a timeout or usage limit is not stored; a later pass asks again."""
+    runner = FakeRunner(DirectorUnavailable("timeout", "no answer in 180 s"))
+    studio = _wired(tmp_path, runner)
+    _choices(studio)
+    assert len(runner.calls) == 1
+    _choices(studio)
+    assert len(runner.calls) == 1  # not before the retry delay
+    studio.director.retry_seconds = 0.0
+    studio.director._retry_later("packaging:" + PKG)
+    runner.answer = _answer()
+    _choices(studio)
+    assert len(runner.calls) == 2
+    assert _choices(studio)["titles"] == GOOD

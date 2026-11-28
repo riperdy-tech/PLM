@@ -35,7 +35,14 @@ from typing import TYPE_CHECKING, Any, Final
 
 from ..channel_memory import VideoMemory, attach_notes
 from .director import _CLAIM, _URL, Director, DirectorUnavailable, _artist_problem
-from .director_jobs import failure_reason, read_once, start_once, store_once, stored_path
+from .director_jobs import (
+    failure_reason,
+    read_once,
+    retry_if_transient,
+    start_once,
+    store_once,
+    stored_path,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -332,6 +339,10 @@ def _job(director: Director, key: str, path: Path,
                       stored=stored, seconds=round(time.monotonic() - began, 1))
     except Exception as exc:  # noqa: BLE001 - every failure keeps P6's text
         reason = failure_reason(exc)
+        if retry_if_transient(director, key, exc):
+            director._log(what="packaging", key=key, ok=False, fallback=reason,
+                          model=director.model, retry=True)
+            return
         try:
             store_once(path, {"written_by": "template", "model": director.model,
                               "at": director.clock.now().isoformat(), "titles": [],

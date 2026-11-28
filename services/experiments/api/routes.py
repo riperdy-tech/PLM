@@ -38,7 +38,7 @@ from ..domain.errors import (
 from ..domain.experiment import Experiment, Treatment
 from ..domain.package import ContentPackage
 from ..experiments.engine import design_experiment
-from ..genome.engine import brief_genre, build_genome_from_directive
+from ..genome.engine import brief_genre, build_genome_from_directive, resolve_direction
 from ..ingestion.p2_adapter import DirectiveValidationError, adapt_directive
 from ..materialization.builder import (
     BudgetEnvelopeExceededError,
@@ -120,12 +120,18 @@ def build_router(
                 genre = brief_genre(adapted)[0]
                 history = repositories.design_history(
                     session, directive_id=adapted.directive_id, genre=genre)
+                directed, concept, direction_notes = resolve_direction(
+                    adapted, None if req.direction is None else req.direction.model_dump(),
+                    recent_subgenres=history.subgenres,
+                    recent_visual_worlds=history.visual_worlds,
+                    recent_packaging=history.packaging)
                 base_genome = build_genome_from_directive(
                     adapted,
                     recent_subgenres=history.subgenres,
                     recent_visual_worlds=history.visual_worlds,
                     # Manual supply designs the control only: rotate what it would hold.
-                    recent_packaging=history.packaging if settings.manual_supply else None)
+                    recent_packaging=history.packaging if settings.manual_supply else None,
+                    directed=directed)
                 exp = design_experiment(
                     adapted,
                     base_genome,
@@ -137,6 +143,10 @@ def build_router(
                     seed=req.seed,
                     control_only=settings.manual_supply,
                 )
+                if direction_notes:
+                    exp = exp.model_copy(update={
+                        "design_notes": (*exp.design_notes, *direction_notes),
+                        "video_concept": concept})
             except P3RefusalError as err:
                 raise HTTPException(status_code=422, detail=err.error.model_dump()) from err
 
