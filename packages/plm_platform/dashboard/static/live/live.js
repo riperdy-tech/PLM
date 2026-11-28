@@ -739,6 +739,20 @@ function listPage(data) {
 
 // -- one project ---------------------------------------------------------------------------
 
+// A P5 audio hold in plain words (variety plan 2026-11-28 §2.6): it explains, the owner
+// listens and decides; the hold itself is answered as before.
+function qaSummaryBox(q) {
+  if (!q) return null;
+  if (q.state === 'thinking') return h('p', { class: 'muted' }, 'Claude is reading the check\'s measurements...');
+  return h('div', { class: 'notes' },
+    h('strong', {}, q.written_by === 'claude' ? 'What the check measured (Claude\'s reading; you decide by listening)'
+      : 'What the check measured'),
+    h('p', {}, q.explanation || ''),
+    (q.listen_for || []).length ? h('div', {}, h('strong', {}, 'Listen for'),
+      q.listen_for.map((x) => h('p', { class: 'note' }, `- ${x}`))) : null,
+    q.reason ? h('p', { class: 'muted' }, `Claude's reading unavailable (${q.reason}); P5's own words are shown.`) : null);
+}
+
 function holdBox(p) {
   const hold = p.hold;
   if (!hold) return null;
@@ -747,6 +761,7 @@ function holdBox(p) {
     h('h2', {}, hold.title),
     h('p', {}, hold.what),
     hold.detail ? h('pre', { class: 'prompt' }, hold.detail) : null,
+    qaSummaryBox(p.qa_summary),
     h('p', { class: 'muted' }, `Since ${when(hold.since)}. Case ${hold.case_id}.`),
     hold.action === 'retry' && hold.owner_may_act ? h('div', { class: 'row-actions' },
       actionButton('Try again', 'btn-ok big', () => authedSend(`/api/studio/holds/${hold.case_id}/retry`, 'POST'),

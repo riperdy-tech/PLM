@@ -66,6 +66,7 @@ from .director import (
     waiting_songs,
 )
 from .director_packaging import art_context, review_choices
+from .director_qa import qa_summary
 from .projects import FINISHED, explain_hold, number_runs, plain_log, state_label
 
 __all__ = ["APPROVAL_GRANT_HOURS", "OWNER", "Studio", "StudioPaths", "build_studio"]
@@ -432,6 +433,9 @@ class Studio:
     performance: Callable[[list[str]], Mapping[str, Any]] | None = None
     """P9's per-video performance (``analytics.storage.performance.performance_by_video``)
     by YouTube video id; ``None``: Claude's titles are written without verdicts."""
+    qa_measurements: Callable[[Mapping[str, Any]], Mapping[str, Any]] | None = None
+    """P5's findings and checks of a hold's evaluation (the hold's ``details``), for
+    Claude's reading of an audio hold (:mod:`.director_qa`); ``None``: none."""
     _thumb_hashes: dict[str, int] = field(default_factory=dict)
     """Thumbnail difference hashes by checksum (a stored file never changes)."""
     _memory_cache: tuple[float, Sequence[VideoMemory]] | None = None
@@ -1542,6 +1546,7 @@ class Studio:
             "your_turn": bool(explained and explained["your_turn"]),
             "problem": run["state"] == "HELD" and not (explained and explained["your_turn"]),
             "hold": explained,
+            "qa_summary": qa_summary(self, hold),  # plan §2.6: never clears the hold
             "log": plain_log(self.store.transitions(run["workflow_id"])),
             "songs": {"sheets": sheets, "waiting": reason == SONGS_REASON,
                       "director": None if self.director is None else {
@@ -1892,6 +1897,28 @@ def build_studio(platform: Any, live: Any, actions: ExceptionActions, apis: Any,
         with Session(engine) as session:
             return performance_by_video(session, video_ids)
 
+    def qa_measurements(details: Mapping[str, Any]) -> dict[str, Any]:
+        """P5's findings and musical and technical checks of one evaluation (read-only)."""
+        import sqlalchemy as sa
+
+        evaluation = str(details.get("evaluation_id") or "")
+        if engine is None or not evaluation:
+            return {}
+        found: dict[str, Any] = {"candidate_id": details.get("candidate_id")}
+        with engine.connect() as conn:
+            for name, sql in (
+                    ("findings", ("select finding_code, severity, status, confidence, message, "
+                                 "start_seconds, end_seconds from qa.risk_findings")),
+                    ("musical_checks", ("select check_type, score, confidence, severity, "
+                                       "method, segment_json from qa.musical_checks")),
+                    ("technical_checks", ("select check_type, status, severity, measured_value, "
+                                         "expected_value, unit, start_seconds, end_seconds "
+                                         "from qa.technical_checks"))):
+                found[name] = [dict(r) for r in conn.execute(
+                    sa.text(f"{sql} where evaluation_id = :e order by created_at"),
+                    {"e": evaluation}).mappings()][:40]
+        return found
+
     def styles() -> dict[str, Any]:
         if platform is None:
             raise _refuse(503, "settings_unavailable", "the platform settings did not load")
@@ -1932,5 +1959,5 @@ def build_studio(platform: Any, live: Any, actions: ExceptionActions, apis: Any,
                   import_art=import_art, start=start, styles=styles, edit=edit,
                   reopen=reopen, store=store, cancel=cancel, video_stats=video_stats,
                   clock=clock or SystemClock(), memory=memory, windows=windows,
-                  performance=performance,
+                  performance=performance, qa_measurements=qa_measurements,
                   director=director_from_env(dotenv_path=dotenv_path, clock=clock))
