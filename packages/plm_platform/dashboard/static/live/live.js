@@ -511,6 +511,33 @@ function changesPanel(r, p) {
       { confirm: 'Replace the ticked songs? The run goes back to make new ones, then the video is made again. Write in the note what the new song should be like.', busy: 'Sending the run back for new songs...' })));
 }
 
+// Claude's titles A/B/C and first two description lines (variety plan 2026-11-28 §2.3):
+// choices only; a pick is the review's own text edit, so P6 stores it and checks it again.
+function packagingChoices(r, p) {
+  const d = p.director;
+  if (!d) return null;
+  if (d.state === 'thinking') return h('p', { class: 'muted' }, 'Claude is writing title and description options...');
+  if (!(d.titles || []).length && !d.description_lines) {
+    return d.reason ? h('p', { class: 'muted' }, `No title options from Claude (${d.reason}); the titles above are kept.`) : null;
+  }
+  const url = `/api/studio/approvals/${r.case_id}/changes/text`;
+  const editable = p.status === 'ready_for_publish';
+  const refused = Object.entries(d.refused || {}).map(([k, why]) => `${k}: ${why}`);
+  return h('div', { class: 'notes' },
+    h('strong', {}, "Claude's title options (pick one; P6 checks it again)"),
+    (d.titles || []).map((t, i) => h('div', { class: 'row-actions' }, h('span', { class: 'prompt' }, t),
+      editable ? actionButton('Use this title', 'btn', () => postJson(url, {
+        package_id: p.media_package_id, title: t, note: `Claude's title ${'ABC'[i]} chosen` })) : null)),
+    d.description_lines ? h('div', {},
+      h('strong', {}, "Claude's first two description lines (the tracklist and the rest stay)"),
+      h('div', { class: 'prompt' }, d.description_lines.join('\n')),
+      editable && d.description ? h('div', { class: 'row-actions' }, actionButton('Use these lines', 'btn', () => postJson(url, {
+        package_id: p.media_package_id, description: d.description, note: "Claude's description lines chosen" }))) : null) : null,
+    refused.length || d.lines_refused ? h('p', { class: 'muted' },
+      `Not offered: ${[...refused, d.lines_refused ? `description lines ${d.lines_refused}` : null].filter(Boolean).join('; ')}`) : null,
+    d.review ? h('p', { class: 'muted' }, d.review) : null);
+}
+
 // The approval of a project's video (inside its page's "3. Video and review").
 function reviewStep(reviews) {
   const card = h('div', {});
@@ -538,6 +565,7 @@ function reviewStep(reviews) {
           '. New art in Request changes can make it differ.') : null,
         (p.title_warnings || []).length ? h('p', { class: 'notice' },
           `Title close to a recent one: ${p.title_warnings.join('; ')}.`) : null,
+        packagingChoices(r, p),
         p.status === 'ready_for_publish' ? changesPanel(r, p)
           : remakeLine((remakesNow || {})[p.media_package_id])));
     }
@@ -774,6 +802,20 @@ async function drawListening() {
 
 // -- one project ---------------------------------------------------------------------------
 
+// A P5 audio hold in plain words (variety plan 2026-11-28 §2.6): it explains, the owner
+// listens and decides; the hold itself is answered as before.
+function qaSummaryBox(q) {
+  if (!q) return null;
+  if (q.state === 'thinking') return h('p', { class: 'muted' }, 'Claude is reading the check\'s measurements...');
+  return h('div', { class: 'notes' },
+    h('strong', {}, q.written_by === 'claude' ? 'What the check measured (Claude\'s reading; you decide by listening)'
+      : 'What the check measured'),
+    h('p', {}, q.explanation || ''),
+    (q.listen_for || []).length ? h('div', {}, h('strong', {}, 'Listen for'),
+      q.listen_for.map((x) => h('p', { class: 'note' }, `- ${x}`))) : null,
+    q.reason ? h('p', { class: 'muted' }, `Claude's reading unavailable (${q.reason}); P5's own words are shown.`) : null);
+}
+
 function holdBox(p) {
   const hold = p.hold;
   if (!hold) return null;
@@ -782,6 +824,7 @@ function holdBox(p) {
     h('h2', {}, hold.title),
     h('p', {}, hold.what),
     hold.detail ? h('pre', { class: 'prompt' }, hold.detail) : null,
+    qaSummaryBox(p.qa_summary),
     h('p', { class: 'muted' }, `Since ${when(hold.since)}. Case ${hold.case_id}.`),
     hold.action === 'retry' && hold.owner_may_act ? h('div', { class: 'row-actions' },
       actionButton('Try again', 'btn-ok big', () => authedSend(`/api/studio/holds/${hold.case_id}/retry`, 'POST'),
