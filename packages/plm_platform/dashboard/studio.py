@@ -35,12 +35,21 @@ import os
 import re
 import secrets
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Final
 
+from ..channel_memory import (
+    DEFAULT_WINDOWS,
+    MemoryWindows,
+    VideoMemory,
+    hash_distance,
+    image_dhash,
+    load_channel_memory,
+    load_windows,
+)
 from ..clock import Clock, SystemClock
 from ..dotenv import load_env_file
 from .actions import ActionRefused, ExceptionActions
@@ -316,8 +325,18 @@ STYLE_LABELS: Final[dict[str, str]] = {
     "piano_synth_concentration": "Piano & synth concentration",
 }
 """Display names of the focus sub-styles (P1 ontology / P3 palettes)."""
-STYLE_MEMORY: Final[int] = 2
-"""How many of the latest videos' sub-styles "let P2 pick" avoids (P2's SUBGENRE_MEMORY)."""
+RECENT_STYLES: Final[int] = 5
+"""How many of the latest videos' sub-styles the Start card lists (at least)."""
+THUMBNAIL_ALIKE_BITS: Final[int] = 10
+"""A thumbnail whose difference hash is this close (of 64 bits) to a recent video's looks
+like it (variety plan 2026-11-28 §1.4: a warning at the review, never a block)."""
+
+
+def recent_styles(rows: Sequence[VideoMemory], limit: int) -> list[dict[str, Any]]:
+    """The Start card's last sub-styles: channel memory's videos that have one (uploads and
+    runs in flight, never a cancelled run), newest first."""
+    return [{"subgenre": r.subgenre, "at": r.at.isoformat(), "state": r.state}
+            for r in rows if r.subgenre][:limit]
 
 
 def _songs_record(sheet: Path) -> dict[str, Any]:
@@ -338,6 +357,15 @@ def _sounds_like(pkg: Mapping[str, Any]) -> list[dict[str, Any]]:
     variance = texture.get("sound_variance") if isinstance(texture, dict) else None
     found = variance.get("too_similar") if isinstance(variance, dict) else None
     return [dict(f) for f in found if isinstance(f, dict)] if isinstance(found, list) else []
+
+
+def _title_warnings(pkg: Mapping[str, Any]) -> list[str]:
+    """P6's re-check of an edited title (``render_report.variation.title_warnings``)."""
+    report = pkg.get("render_report")
+    variation = report.get("variation") if isinstance(report, dict) else None
+    found = variation.get("title_warnings") if isinstance(variation, dict) else None
+    return [str(w) for w in found] if isinstance(found, list) else []
+
 
 @dataclass
 class Studio:
@@ -381,6 +409,13 @@ class Studio:
     video_dir: Path | None = None
     """Where the review's video is kept as a file, one per checksum (``None``: a
     ``plm-studio-video`` folder in the system temp folder)."""
+    memory: Callable[[], Sequence[VideoMemory]] | None = None
+    """Channel memory of the Studio's brand (``None``: no thumbnail comparison)."""
+    windows: MemoryWindows = DEFAULT_WINDOWS
+    """Channel memory's windows (the settings)."""
+    _thumb_hashes: dict[str, int] = field(default_factory=dict)
+    """Thumbnail difference hashes by checksum (a stored file never changes)."""
+    _memory_cache: tuple[float, Sequence[VideoMemory]] | None = None
     _video_lock: Any = field(default_factory=threading.Lock)
     _grants_lock: Any = field(default_factory=threading.Lock)
     _notes_lock: Any = field(default_factory=threading.Lock)
@@ -1013,6 +1048,51 @@ class Studio:
         details = case.get("details") or {}
         return [str(p) for p in details.get("media_package_ids") or []]
 
+    def _thumb_hash(self, uri: str, checksum: str) -> int | None:
+        if checksum not in self._thumb_hashes:
+            try:
+                self._thumb_hashes[checksum] = image_dhash(self.media(uri, checksum))
+            except Exception:  # noqa: BLE001 - archived or unreadable: not compared
+                return None
+        return self._thumb_hashes[checksum]
+
+    def _recent_videos(self) -> Sequence[VideoMemory]:
+        import time
+
+        if self.memory is None:
+            return ()
+        if self._memory_cache and time.monotonic() - self._memory_cache[0] < 120:
+            return self._memory_cache[1]
+        try:
+            rows = self.memory()
+        except Exception:  # noqa: BLE001 - the review still works without the comparison
+            return ()
+        self._memory_cache = (time.monotonic(), rows)
+        return rows
+
+    def _looks_like(self, package_id: str, pkg: Mapping[str, Any]) -> list[dict[str, Any]]:
+        """The last ``world`` uploaded videos whose thumbnail looks like this package's
+        first one (variety plan 2026-11-28 §1.4), for the owner's review."""
+        thumbs = pkg.get("thumbnails") or []
+        first = thumbs[0] if thumbs and isinstance(thumbs[0], Mapping) else {}
+        if not first.get("uri") or not first.get("checksum"):
+            return []
+        recent = [r for r in self._recent_videos()
+                  if r.uploaded and r.thumbnail and r.media_package_id != package_id]
+        if not recent:
+            return []
+        mine = self._thumb_hash(str(first["uri"]), str(first["checksum"]))
+        found: list[dict[str, Any]] = []
+        for row in recent[:self.windows.world]:
+            assert row.thumbnail is not None
+            other = None if mine is None else self._thumb_hash(*row.thumbnail)
+            if mine is not None and other is not None and (
+                    distance := hash_distance(mine, other)) <= THUMBNAIL_ALIKE_BITS:
+                found.append({"media_package_id": row.media_package_id,
+                              "youtube_video_id": row.youtube_video_id, "title": row.title,
+                              "distance": distance})
+        return found
+
     def review(self, case: Mapping[str, Any]) -> dict[str, Any]:
         packages: list[dict[str, Any]] = []
         for package_id in self._package_ids(case):
@@ -1036,6 +1116,8 @@ class Studio:
                             "start": c.get("timestamp_str")}
                            for c in pkg.get("chapters") or []],
                 "sounds_like": _sounds_like(pkg),
+                "looks_like": self._looks_like(package_id, pkg),
+                "title_warnings": _title_warnings(pkg),
             })
         workflow_id = (case.get("pipeline") or {}).get("workflow_id")
         return {"case_id": case["case_id"], "packages": packages, "workflow_id": workflow_id,
@@ -1449,7 +1531,9 @@ class Studio:
                 "tracks": [{"song_id": c.get("song_id"), "title": c.get("title"),
                             "start": c.get("timestamp_str")}
                            for c in pkg.get("chapters") or []],
-                "sounds_like": _sounds_like(pkg)}
+                "sounds_like": _sounds_like(pkg),
+                "looks_like": self._looks_like(package_id, pkg),
+                "title_warnings": _title_warnings(pkg)}
 
     async def cancel_project(self, number: int, reason: str = "") -> dict[str, Any]:
         """Stop a project for good (the run is cancelled; nothing more is made or sent)."""
@@ -1556,11 +1640,11 @@ class Studio:
         avoid: tuple[str, ...] = ()
         if subgenre is None:  # P2 picks: away from the last videos' sub-styles
             seen: list[str] = []
-            for item in styles.get("recent") or []:
+            for item in (styles.get("recent") or [])[:self.windows.subgenre]:
                 name = item.get("subgenre") if isinstance(item, dict) else None
                 if name and name not in seen:
                     seen.append(name)
-            avoid = tuple(seen[:STYLE_MEMORY])
+            avoid = tuple(seen)
         extra = {} if request_id is None else {"request_id": request_id}
         started = await self.start(MUSIC_PROVIDERS[music], subgenre, avoid, length, **extra)
         self._styles_cache = None  # the new run is now one of the last videos
@@ -1722,13 +1806,25 @@ def build_studio(platform: Any, live: Any, actions: ExceptionActions, apis: Any,
             await client.get_workflow_handle(workflow_id).signal(
                 PipelineWorkflow.cancel, CancelSignal(actor=OWNER, reason=reason))
 
+    windows = load_windows(dotenv_path=dotenv_path)
+
+    def studio_brand() -> str:
+        return (os.environ.get("PLM_STUDIO_BRAND_ID")
+                or load_env_file(dotenv_path).get("PLM_STUDIO_BRAND_ID") or "longform_signal")
+
+    def memory() -> Sequence[VideoMemory]:
+        if engine is None:
+            return ()
+        with engine.connect() as conn:
+            return load_channel_memory(conn, brand_id=studio_brand(),
+                                       as_of=(clock or SystemClock()).now())
+
     def styles() -> dict[str, Any]:
         if platform is None:
             raise _refuse(503, "settings_unavailable", "the platform settings did not load")
         import sqlalchemy as sa
 
-        brand = (os.environ.get("PLM_STUDIO_BRAND_ID")
-                 or load_env_file(dotenv_path).get("PLM_STUDIO_BRAND_ID") or "longform_signal")
+        brand = studio_brand()
         with engine.connect() as conn:  # the shared engine (review 2026-11-26, P2)
             available = conn.execute(sa.text(
                 "select distinct m.taxonomy_json::json->>'subgenre' "
@@ -1738,14 +1834,11 @@ def build_studio(platform: Any, live: Any, actions: ExceptionActions, apis: Any,
                 "and m.taxonomy_json::json->>'subgenre' is not null "
                 "and coalesce(s.status, 'candidate') in ('candidate', 'active') "
                 "order by 1"), {"brand": brand}).scalars().all()
-            # P3's record: it knows the sub-style it chose for an arm naming none.
-            recent = conn.execute(sa.text(
-                "select g.subgenre, e.created_at from experiments.experiments e "
-                "join experiments.content_genomes g "
-                "on g.fingerprint = e.base_genome_fingerprint "
-                "where g.genre = 'focus_electronic' and g.subgenre is not null "
-                "and e.created_at <= now() "
-                "order by e.created_at desc limit 5")).all()
+            # Channel memory: the brand's uploads and runs in flight, never a cancelled
+            # run (variety plan 2026-11-28 §1.1); P3's sub-style for an arm naming none.
+            recent = recent_styles(load_channel_memory(
+                conn, brand_id=brand, as_of=(clock or SystemClock()).now(),
+                genre="focus_electronic"), max(RECENT_STYLES, windows.subgenre))
         # Review 2026-11-26 #37: P2 says which sub-styles are only cooling down, so the
         # Start menu can say so instead of a pick that P2 then relaxes or refuses.
         cooling: dict[str, str | None] = {}
@@ -1758,12 +1851,12 @@ def build_studio(platform: Any, live: Any, actions: ExceptionActions, apis: Any,
         except Exception:  # noqa: BLE001 - the menu still works without the marks
             cooling = {}
         return {"available": [s for s in available if s and s != "none"],
-                "recent": [{"subgenre": r[0], "at": r[1].isoformat()} for r in recent],
+                "recent": recent,
                 "cooling": cooling}
 
     return Studio(paths=StudioPaths.from_env(dotenv_path=dotenv_path), actions=actions,
                   open_holds=open_holds, package=package, media=media, runs=runs,
                   import_art=import_art, start=start, styles=styles, edit=edit,
                   reopen=reopen, store=store, cancel=cancel, video_stats=video_stats,
-                  clock=clock or SystemClock(),
+                  clock=clock or SystemClock(), memory=memory, windows=windows,
                   director=director_from_env(dotenv_path=dotenv_path, clock=clock))
