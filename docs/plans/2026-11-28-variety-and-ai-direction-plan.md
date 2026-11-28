@@ -182,3 +182,28 @@ Schema changes (1.1 may be a view; 1.2 and 1.3 need tables) go through `plm migr
 3. Whether 2.1's brief applies automatically when you leave everything to P2, or always waits
    for your click.
 4. Daily Claude call cap (suggested 40).
+
+## Status (2026-11-29)
+
+All three phases are built, tested (CI green at `193fe90`: unit, integration, Windows, Gate R5)
+and live:
+
+- **Phase 1:** channel memory (`plm_platform/channel_memory.py`) feeds P2, P3, P6, the Studio
+  and the director; reach/CTR, retention and verdicts are stored per video and day (0044b);
+  457 of 462 stored songs have measured features (0044c, backfilled; 5 have no audio left);
+  song- and album-level checks against the last 10 videos warn at the 99th percentile;
+  P3 avoids recent arrangement combos and rotates thumbnail style, motion and title type;
+  titles are compared by format; thumbnails by perceptual hash; sequencing keeps
+  near-identical songs apart. Migrated with a restore-verified backup
+  (`local_plm_20261128T161901Z_29bfbfbbf018`).
+- **Phase 2:** the Start card's Claude brief (style, world, thumbnail style, motion, concept,
+  what to change), the song prompts with sound findings and notes, title options and
+  description lines at review, thumbnail prompts with history and notes, plain-words QA hold
+  summaries, the daily "next videos should…" reflection, and `plm studio propose-seeds`;
+  daily call cap 40, persistent cache, transient failures retried.
+- **Phase 3:** the Studio's "Listen and label song pairs" page and
+  `plm media fit-sound-policy`. **Owner action:** label at least 30 pairs (40 offered), then
+  run `plm media fit-sound-policy --apply` (or ask Claude Code); until then the defaults stay.
+
+CTR and retention reach the brief and the reflection once the daily channel report runs
+with the new tables (it stores them from its next run).
