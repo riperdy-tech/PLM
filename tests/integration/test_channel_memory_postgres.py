@@ -26,11 +26,12 @@ def engine() -> Iterator[sa.Engine]:
     from experiments.storage.models import EXPERIMENTS_METADATA
     from media_factory.storage.models import MEDIA_METADATA
     from plm_platform.config import load_settings
+    from plm_platform.db import build_engine
     from plm_platform.pipeline.store import PIPELINE_METADATA
     from youtube_publishing.storage.models import YOUTUBE_METADATA
 
     # Process environment or .env (CI writes .env), as every integration test reads it.
-    engine = sa.create_engine(load_settings().database_url.get_secret_value())
+    engine = build_engine(load_settings())  # the project's driver (psycopg 3)
     metadata = (AR_METADATA, PIPELINE_METADATA, EXPERIMENTS_METADATA, MEDIA_METADATA,
                 YOUTUBE_METADATA, ANALYTICS_METADATA)
     with engine.begin() as conn:
