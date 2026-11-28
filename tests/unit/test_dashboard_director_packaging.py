@@ -277,3 +277,30 @@ def test_the_owners_pick_goes_through_p6s_edit(tmp_path: Path) -> None:
                      tags=None, note="Claude's description lines chosen")
     assert edits[0] == (PKG, {"title": GOOD[1], "description": None, "tags": None})
     assert edits[1][1]["description"].split("\n")[2:] == TAIL
+
+
+# -- the thumbnail director's brief (§2.4) ---------------------------------------------------
+
+
+def test_the_thumbnail_brief_reads_channel_memory_and_new_art_notes(tmp_path: Path) -> None:
+    from tests.unit.test_dashboard_director import _art_answer, _art_wired
+
+    runner = FakeRunner(_art_answer())
+    studio, art = _art_wired(tmp_path, runner)
+    studio.memory = lambda: (OLD,)
+    (tmp_path / "studio-notes.json").write_text(json.dumps([
+        {"at": "2026-11-21T10:00:00+00:00", "kind": "new_art", "note": "no more libraries",
+         "workflow_id": "wf_old", "media_package_id": OLD.media_package_id},
+        {"at": "2026-11-27T10:00:00+00:00", "kind": "new_art", "note": "less blue, warmer",
+         "workflow_id": "wf_1", "media_package_id": PKG}]), encoding="utf-8")
+
+    studio.projects()
+
+    (call,) = runner.calls
+    sent = call["prompt"]
+    assert "cinematic_workspace_vista" in sent and RECENT in sent  # the last thumbnails
+    assert "late_night_library" in sent and "3.1" in sent  # world and CTR
+    assert "less blue, warmer" in sent and "no more libraries" in sent  # new-art notes
+    job = json.loads((art / PKG / "job.json").read_text(encoding="utf-8"))
+    assert job["written_by"] == "claude"  # the thumbnail director's checks still decide
+    assert [v["written_by"] for v in job["variants"]] == ["claude"] * 3

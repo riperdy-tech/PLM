@@ -65,7 +65,7 @@ from .director import (
     recorded_prompts,
     waiting_songs,
 )
-from .director_packaging import review_choices
+from .director_packaging import art_context, review_choices
 from .projects import FINISHED, explain_hold, number_runs, plain_log, state_label
 
 __all__ = ["APPROVAL_GRANT_HOURS", "OWNER", "Studio", "StudioPaths", "build_studio"]
@@ -764,7 +764,8 @@ class Studio:
         return ArtBrief(folder=folder, direction={
             "title": job.get("title") or run.get("title"),
             "sub_style": STYLE_LABELS.get(str(run.get("style")), run.get("style")),
-            "visual_world": run.get("visual_world"), "song_prompts": songs},
+            "visual_world": run.get("visual_world"), "song_prompts": songs,
+            **art_context(self, run, folder.name)},  # plan §2.4: memory and new-art notes
             variants=variants, rules=" ".join(guide.rules),
             recent=recent_art(folder.parent, exclude=folder.name))
 
