@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Callable
 from pathlib import Path
 from uuid import uuid4
@@ -16,11 +17,14 @@ from plm_platform.db import session_factory as platform_session_factory
 
 from .api.schemas import AssemblePackageRequest
 from .artifacts import MinioArtifactStore
+from .audio.pair_listening import DEFAULT_LABELS_PATH, LabelStore
 from .backend import deployed_backend
 from .config import load_media_factory_settings
 from .domain.enums import PackageStatus, RenderJobStatus
 from .domain.models import MediaPackage
 from .errors import MediaAssemblyError, MediaInfrastructureError
+from .playlist.sound_policy import DEFAULT_POLICY_PATH, POLICY_ENV, fit_sound_policy
+from .playlist.sound_variance import reference_similarities
 from .render_reconciliation import inspect_render_claim, record_claim_inventory
 from .rendering.ffmpeg import FFmpegToolchain
 from .service import assemble_and_persist, retry_render
@@ -35,7 +39,7 @@ from .storage.repositories import (
     get_render_job,
     list_catalog_albums,
 )
-from .storage.song_features import backfill_song_features
+from .storage.song_features import backfill_song_features, past_video_songs_or_none
 from .texture_backfill import backfill_package_texture, backfill_packages_texture
 from .texture_inventory import inspect_brand_album_textures
 from .thumbnail_art.guide import build_prompts, load_style_guide
@@ -350,6 +354,104 @@ def cli_backfill_song_features(
         typer.echo(f"Recording: {sha256}; refused: {reason}", err=True)
     if summary.refused:
         raise typer.Exit(code=2)
+
+
+def _channel_reference(brand_id: str) -> tuple[list[float], list[float]] | None:
+    """The channel's song and album similarity distributions, or ``None`` (said why)."""
+    try:
+        with platform_session_factory()() as session:
+            past = past_video_songs_or_none(session, brand_id)
+            session.rollback()
+    except Exception as exc:  # noqa: BLE001 - the percentile is optional
+        typer.echo(f"Channel history not read ({type(exc).__name__}): percentiles kept")
+        return None
+    if not past:
+        typer.echo("No measured uploaded videos: percentiles kept")
+        return None
+    return reference_similarities(past)
+
+
+def _accuracy(name: str, stats: dict[str, object]) -> str:
+    return (f"  {name}: balanced accuracy {stats['balanced_accuracy']}, "
+            f"accuracy {stats['accuracy']} (tp {stats['tp']}, fn {stats['fn']}, "
+            f"tn {stats['tn']}, fp {stats['fp']})")
+
+
+@media_cli.command(name="fit-sound-policy")
+def cli_fit_sound_policy(
+    labels: Path = typer.Option(  # noqa: B008 - Typer CLI declaration
+        DEFAULT_LABELS_PATH, "--labels", help="The owner's listening labels (Studio)",
+    ),
+    apply: bool = typer.Option(
+        False, "--apply", help="Write the policy file P6 loads (default: report only)",
+    ),
+    policy_file: Path | None = typer.Option(  # noqa: B008 - Typer CLI declaration
+        None, "--policy-file",
+        help="Where --apply writes (default: PLM_SOUND_POLICY_FILE or data/sound-policy.json)",
+    ),
+    brand_id: str = typer.Option(
+        "longform_signal", "--brand-id", envvar="PLM_STUDIO_BRAND_ID",
+        help="Whose uploaded videos give the channel distribution for the percentiles",
+    ),
+) -> None:
+    """Fit the sound thresholds to the owner's listening labels (variety plan phase 3).
+
+    Reports the fitted song, album and sequencing thresholds with their accuracy on the
+    labels (fitted, leave-one-out and today's untuned values). ``--apply`` writes the
+    versioned policy file, refused under 30 labelled pairs.
+    """
+    try:
+        records = LabelStore(labels).records()
+    except ValueError as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(code=2) from exc
+    reference = _channel_reference(brand_id)
+    result = fit_sound_policy(records, song_reference=None if reference is None
+                              else reference[0],
+                              album_reference=None if reference is None else reference[1])
+    report = result.report
+    counts = report["labels"]
+    typer.echo(f"Labelled pairs: {counts['used']} ({counts['similar']} similar, "
+               f"{counts['different']} different); other extractor: "
+               f"{counts['other_extractor']}")
+    song = report["song"]
+    if song.get("distance_threshold") is not None:
+        typer.echo(f"Song threshold: distance {song['distance_threshold']} "
+                   f"(similarity {song['similarity_threshold']}); warn percentile: "
+                   f"{song['warn_percentile']} [{song['percentile_basis']}]")
+        typer.echo(_accuracy("fitted", song["fitted"]))
+        typer.echo(_accuracy("leave-one-out", song["leave_one_out"]))
+        typer.echo(_accuracy("untuned song warning", song["default_warning"]))
+        typer.echo(_accuracy("untuned sequencing", song["default_sequencing"]))
+        album = report["album"]
+        typer.echo("Album threshold: " + (
+            f"similarity {album['similarity_threshold']}, percentile "
+            f"{album['warn_percentile']}" if album.get("fitted")
+            else f"kept ({album.get('reason')}, {album.get('video_pairs')} video pairs)"))
+        sequencing = report["sequencing"]
+        typer.echo(f"Sequencing contrast: threshold {sequencing['contrast_threshold']}, "
+                   f"weight {sequencing['contrast_weight']} ({sequencing['weight_basis']})")
+        weights = report["distance_weights"]
+        typer.echo("Block weights: " + (f"fitted {weights['weights']}" if weights["applied"]
+                                        else f"defaults kept ({weights.get('reason')})"))
+    if result.refused is not None:
+        typer.echo(f"Not applicable: {result.refused}", err=apply)
+        if apply:
+            raise typer.Exit(code=2)
+        return
+    if not apply:
+        typer.echo("Report only: rerun with --apply to write the policy file")
+        return
+    assert result.policy is not None
+    target = policy_file or Path(os.environ.get(POLICY_ENV, "").strip()
+                                 or DEFAULT_POLICY_PATH)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_name(f"{target.name}.tmp")
+    temporary.write_text(json.dumps(result.policy, indent=1, sort_keys=True),
+                         encoding="utf-8")
+    os.replace(temporary, target)
+    typer.echo(f"Wrote {target}: {result.policy['version']} (P6 uses it from the next "
+               "assembly)")
 
 
 @media_cli.command(name="render-jobs")
