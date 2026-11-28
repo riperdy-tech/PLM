@@ -410,7 +410,7 @@ def _art_wired(tmp_path: Path, runner: Any) -> tuple[Any, Path]:
     _p6_job(art, OLD_PKG)  # the last video's pictures
     _p6_job(art, PKG)
     studio.store = _Store()
-    studio.store.packages = lambda experiment_id: (  # type: ignore[method-assign]
+    studio.store.packages = lambda experiment_id: (
         [{"media_package_id": PKG, "status": "awaiting_thumbnail_art"}]
         if experiment_id == "exp_1" else [])
     studio.director = _director(tmp_path, runner)
