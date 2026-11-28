@@ -65,6 +65,7 @@ from .director import (
     recorded_prompts,
     waiting_songs,
 )
+from .director_packaging import review_choices
 from .projects import FINISHED, explain_hold, number_runs, plain_log, state_label
 
 __all__ = ["APPROVAL_GRANT_HOURS", "OWNER", "Studio", "StudioPaths", "build_studio"]
@@ -428,6 +429,9 @@ class Studio:
     """Channel memory of the Studio's brand (``None``: no thumbnail comparison)."""
     windows: MemoryWindows = DEFAULT_WINDOWS
     """Channel memory's windows (the settings)."""
+    performance: Callable[[list[str]], Mapping[str, Any]] | None = None
+    """P9's per-video performance (``analytics.storage.performance.performance_by_video``)
+    by YouTube video id; ``None``: Claude's titles are written without verdicts."""
     _thumb_hashes: dict[str, int] = field(default_factory=dict)
     """Thumbnail difference hashes by checksum (a stored file never changes)."""
     _memory_cache: tuple[float, Sequence[VideoMemory]] | None = None
@@ -1169,6 +1173,7 @@ class Studio:
                 "sounds_like": _sounds_like(pkg),
                 "looks_like": self._looks_like(package_id, pkg),
                 "title_warnings": _title_warnings(pkg),
+                "director": review_choices(self, case, package_id, pkg),  # plan §2.3
             })
         workflow_id = (case.get("pipeline") or {}).get("workflow_id")
         return {"case_id": case["case_id"], "packages": packages, "workflow_id": workflow_id,
@@ -1877,6 +1882,15 @@ def build_studio(platform: Any, live: Any, actions: ExceptionActions, apis: Any,
             return load_channel_memory(conn, brand_id=studio_brand(),
                                        as_of=(clock or SystemClock()).now())
 
+    def performance(video_ids: list[str]) -> Mapping[str, Any]:
+        from analytics.storage.performance import performance_by_video
+        from sqlalchemy.orm import Session
+
+        if engine is None:
+            return {}
+        with Session(engine) as session:
+            return performance_by_video(session, video_ids)
+
     def styles() -> dict[str, Any]:
         if platform is None:
             raise _refuse(503, "settings_unavailable", "the platform settings did not load")
@@ -1917,4 +1931,5 @@ def build_studio(platform: Any, live: Any, actions: ExceptionActions, apis: Any,
                   import_art=import_art, start=start, styles=styles, edit=edit,
                   reopen=reopen, store=store, cancel=cancel, video_stats=video_stats,
                   clock=clock or SystemClock(), memory=memory, windows=windows,
+                  performance=performance,
                   director=director_from_env(dotenv_path=dotenv_path, clock=clock))
