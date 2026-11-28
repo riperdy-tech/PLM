@@ -1,9 +1,12 @@
 """Read-only daily channel report: impressions, CTR, watch time per impression, verdicts.
 
 Joins the Reporting API reach job (thumbnail impressions and CTR, one CSV per day) with
-the Analytics API (average view duration) for the channel's recent uploads, applies the
-growth spec's decision rules (``analytics.evaluation.channel_rules``) and writes
-``<out>/<date>.md``. It never edits a video, creates a job or feeds P2.
+the Analytics API (average view duration, % viewed, retention curve) for the channel's
+recent uploads, applies the growth spec's decision rules
+(``analytics.evaluation.channel_rules``) and writes ``<out>/<date>.md``. Unless
+``--no-store``, it also stores the reach days, retention summaries and verdicts per video
+and day in ``analytics`` (``analytics.storage.performance``; revision 0044b). It never
+edits a video, creates a job or feeds P2.
 
     python -X utf8 scripts/channel_daily_report.py --channel-id UC... \
         --reach-job-id <job> --reach-ctr-unit ratio
@@ -14,11 +17,14 @@ import argparse
 import json
 import logging
 import sys
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 import httpx
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
@@ -30,15 +36,28 @@ from analytics.evaluation.channel_rules import (
     evaluate_channel,
     first_week_impressions,
 )
-from analytics.ingestion.youtube_client import RealYouTubeAnalyticsClient, YouTubeAnalyticsError
+from analytics.ingestion.youtube_client import (
+    RealYouTubeAnalyticsClient,
+    YouTubeAnalyticsError,
+    YouTubeVideoMetrics,
+)
 from analytics.ingestion.youtube_reach import ReachReportError, ReachRow, summarize_reach
 from analytics.ingestion.youtube_reporting import (
     AuthenticatedReachDownloader,
     ReportingDownloadError,
 )
 from analytics.projection.candidate_performance import REPORTING_PACIFIC
+from analytics.storage.performance import (
+    RetentionSummary,
+    record_reach_rows,
+    record_retention,
+    record_verdicts,
+    summarize_retention,
+)
+from plm_platform.db import build_engine
 from youtube_publishing.client.base import YouTubeClientError
 from youtube_publishing.client.real import RealYouTubeClient
+from youtube_publishing.diagnostics import inspect_uploaded_video
 
 logger = logging.getLogger("channel_daily_report")
 
@@ -91,10 +110,29 @@ def analytics_today(now: datetime) -> date:
     return now.astimezone(REPORTING_PACIFIC).date()
 
 
+def _read_retention(analytics: RealYouTubeAnalyticsClient, resource: dict[str, Any], *,
+                    video_id: str, metrics: YouTubeVideoMetrics, published: date, end: date,
+                    today: date) -> RetentionSummary:
+    """Average % viewed and the 30 s survival; an unreadable curve stays unknown."""
+    noon = datetime.combine(today, time(12), REPORTING_PACIFIC)
+    duration = inspect_uploaded_video(resource, now=noon)["duration_seconds"]
+    curve = None
+    try:
+        curve = analytics.fetch_video_retention(video_id=video_id, start_date=published.isoformat(),
+                                                end_date=end.isoformat())
+    except YouTubeAnalyticsError as exc:
+        logger.warning("Retention unavailable for %s: %s", video_id, exc)
+    return summarize_retention(video_id=video_id, window_start=published, window_end=end,
+                               average_percentage_viewed=metrics.average_percentage_viewed,
+                               duration_seconds=duration, curve=curve)
+
+
 def collect_facts(data_client: RealYouTubeClient, analytics: RealYouTubeAnalyticsClient,
                   rows: tuple[ReachRow, ...] | None, *, channel_id: str, today: date,
-                  limit: int) -> list[VideoFacts]:
-    """``today`` is a Pacific day (:func:`analytics_today`)."""
+                  limit: int,
+                  retention_out: dict[str, RetentionSummary] | None = None) -> list[VideoFacts]:
+    """``today`` is a Pacific day (:func:`analytics_today`). With ``retention_out``, each
+    measured video's retention summary is also read and put there by video id."""
     end = today - timedelta(days=1)  # the latest complete Analytics day
     facts = []
     for item in data_client.list_recent_uploads(max_results=limit, channel_id=channel_id):
@@ -121,11 +159,27 @@ def collect_facts(data_client: RealYouTubeClient, analytics: RealYouTubeAnalytic
                     end_date=end.isoformat())
                 seconds = metrics.average_view_duration_seconds
                 avd = None if seconds is None else round(seconds / 60, 1)
+                if retention_out is not None:
+                    retention_out[item["video_id"]] = _read_retention(
+                        analytics, resource, video_id=item["video_id"], metrics=metrics,
+                        published=published, end=end, today=today)
             except YouTubeAnalyticsError as exc:
                 logger.warning("Analytics unavailable for %s: %s", item["video_id"], exc)
         facts.append(VideoFacts(item["video_id"], item["title"], (today - published).days,
                                 impressions, ctr, avd, week))
     return facts
+
+
+def store_report(session: Session, *, rows: tuple[ReachRow, ...], facts: list[VideoFacts],
+                 verdicts: list[ChannelVerdict], retention: dict[str, RetentionSummary],
+                 channel_id: str, day: date, observed_at: datetime) -> None:
+    """Write the report's measurements and verdicts (plan 1.2); one row per video and day."""
+    record_reach_rows(session, rows, observed_at=observed_at)
+    for summary in retention.values():
+        record_retention(session, summary, channel_id=channel_id, day=day,
+                         observed_at=observed_at)
+    record_verdicts(session, facts, verdicts, channel_id=channel_id, day=day,
+                    observed_at=observed_at)
 
 
 def render(facts: list[VideoFacts], verdicts: list[ChannelVerdict], *, today: date,
@@ -158,6 +212,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--reach-ctr-unit", required=True, choices=("ratio", "percent"))
     parser.add_argument("--limit", type=int, default=20, help="recent uploads to include (1-50)")
     parser.add_argument("--out", type=Path, default=Path("data/analytics-reports"))
+    parser.add_argument("--no-store", action="store_true",
+                        help="write only the markdown report, not the analytics tables")
     options = parser.parse_args(argv)
     if not 1 <= options.limit <= 50:
         parser.error("--limit must be 1..50")
@@ -183,18 +239,37 @@ def main(argv: list[str] | None = None) -> int:
     if not rows:
         logger.warning("The reach job has no reports yet; impressions and CTR stay unknown")
     today = analytics_today(datetime.now(UTC))
+    retention: dict[str, RetentionSummary] = {}
     try:
         facts = collect_facts(data_client, analytics, rows or None,
-                              channel_id=options.channel_id, today=today, limit=options.limit)
+                              channel_id=options.channel_id, today=today, limit=options.limit,
+                              retention_out=retention)
     except (YouTubeClientError, YouTubeAnalyticsError, ReachReportError, ValueError) as exc:
         logger.error("Could not read the channel's uploads: %s", exc)
         return 2
-    text = render(facts, evaluate_channel(facts), today=today, reach_days=len(rows))
+    verdicts = evaluate_channel(facts)
+    text = render(facts, verdicts, today=today, reach_days=len(rows))
     options.out.mkdir(parents=True, exist_ok=True)
     path = options.out / f"{today.isoformat()}.md"
     path.write_text(text, encoding="utf-8")
     print(text)
     logger.info("Written to %s", path)
+    if options.no_store:
+        return 0
+    try:
+        engine = build_engine()
+        with Session(engine) as session, session.begin():
+            store_report(session, rows=rows, facts=facts, verdicts=verdicts,
+                         retention=retention, channel_id=options.channel_id, day=today,
+                         observed_at=datetime.now(UTC))
+        engine.dispose()
+    except SQLAlchemyError as exc:
+        # The markdown report stands; the tables need revision 0044b_video_performance.
+        logger.error("Could not store the report in analytics (migration 0044b applied?): %s",
+                     exc)
+        return 3
+    logger.info("Stored %d reach rows, %d retention summaries, %d verdicts",
+                len(rows), len(retention), len(verdicts))
     return 0
 
 
