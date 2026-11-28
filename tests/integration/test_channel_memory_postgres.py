@@ -25,10 +25,9 @@ def engine() -> Iterator[sa.Engine]:
     from autonomous_ar.storage.models import AR_METADATA
     from experiments.storage.models import EXPERIMENTS_METADATA
     from media_factory.storage.models import MEDIA_METADATA
+    from plm_platform.config import load_settings
     from plm_platform.pipeline.store import PIPELINE_METADATA
     from youtube_publishing.storage.models import YOUTUBE_METADATA
-
-    from plm_platform.config import load_settings
 
     # Process environment or .env (CI writes .env), as every integration test reads it.
     engine = sa.create_engine(load_settings().database_url.get_secret_value())
