@@ -34,11 +34,14 @@ from __future__ import annotations
 
 import io
 from dataclasses import dataclass, field
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 
 import numpy as np
 import numpy.typing as npt
 import soundfile as sf  # type: ignore[import-untyped]
+
+if TYPE_CHECKING:
+    from .song_features import SongAudioFeatures
 
 __all__ = [
     "DEFAULT_FEATURE_POLICY",
@@ -99,6 +102,9 @@ class TrackFeatures:
     extractor_version: str
     unknown_reasons: dict[str, str] = field(default_factory=dict)
     texture_signature: tuple[float, ...] | None = None
+    sound: SongAudioFeatures | None = None
+    """The full per-song features (:mod:`.song_features`) when P6 measured them; the
+    sequencer keeps near-alike songs apart with them."""
 
     def to_report(self) -> dict[str, Any]:
         return {

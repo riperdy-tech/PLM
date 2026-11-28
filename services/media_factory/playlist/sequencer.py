@@ -17,7 +17,15 @@ declared cost.
   energy stays level, as background focus music should (owner, 2026-11-03);
 * ``opening``: the first track's distance from the anchor, so a video opens on its most
   typical track, never an outlier (growth spec: open on the most representative track);
-* ``vocal``: the change in vocal density between consecutive tracks.
+* ``vocal``: the change in vocal density between consecutive tracks;
+* ``contrast`` (v4, variety plan 1.6): consecutive tracks that sound alike, by the full
+  per-song features (:func:`~..audio.song_features.distance_matrix`): ``1 - d / t`` for a
+  sound distance ``d`` below :attr:`SequencingPolicy.contrast_threshold` ``t``, else 0.
+  Distinct songs cost nothing here, so their smooth key / tempo / energy order wins; a
+  near-alike pair costs up to the term's weight and is moved apart when another
+  neighbour is not much rougher. An unmeasured sound costs 0 here, the one exception to
+  the worst-case rule: without evidence of sameness every order would pay the same, and
+  only longer playlists would pay more.
 
 A sequence's score is its mean weighted cost per scored term, so playlists of different
 lengths compare fairly.
@@ -63,6 +71,7 @@ from typing import Any, Final
 from plm_contracts.seams.c3 import DurationRangeSeconds
 
 from ..audio.features import TrackFeatures
+from ..audio.song_features import distance_matrix
 from ..errors import MediaAssemblyError
 
 __all__ = [
@@ -89,13 +98,16 @@ _TIE_DECIMALS: Final[int] = 9
 class SequencingPolicy:
     """Declared sequencing weights and search parameters (versioned data)."""
 
-    version: str = "seq-beam-v3"
+    version: str = "seq-beam-v4"
     beam_width: int = 16
     weights: Mapping[str, float] = field(default_factory=lambda: MappingProxyType({
         "key": 0.30, "bpm": 0.25, "energy_flow": 0.15, "energy_arc": 0.20, "vocal": 0.10,
-        "opening": 0.20,
+        "opening": 0.20, "contrast": 0.50,
     }))
     bpm_full_penalty_ratio: float = 0.12
+    contrast_threshold: float = 0.10
+    """Sound distance below which consecutive tracks pay the ``contrast`` term (untuned:
+    synthetic near-copies measure about 0.045, different songs 0.17-0.36)."""
     energy_arc: tuple[tuple[float, float], ...] = ((0.0, 0.0), (1.0, 0.0))
     """Target mean energy at relative timeline positions, as an offset from the pool's
     median energy; linear in between (v2 was absolute and rose to 0.85 at 60%)."""
@@ -109,6 +121,7 @@ class SequencingPolicy:
             "version": self.version, "beam_width": self.beam_width,
             "weights": dict(sorted(self.weights.items())),
             "bpm_full_penalty_ratio": self.bpm_full_penalty_ratio,
+            "contrast_threshold": self.contrast_threshold,
             "energy_arc": [list(p) for p in self.energy_arc],
             "energy_arc_anchor": "pool_median_energy",
             "duration_target_weight": self.duration_target_weight,
@@ -185,13 +198,32 @@ def _arc_target(position: float, policy: SequencingPolicy) -> float:
 
 
 def _transition_terms(a: TrackFeatures, b: TrackFeatures,
-                      policy: SequencingPolicy) -> dict[str, float]:
+                      policy: SequencingPolicy, contrast: float) -> dict[str, float]:
     return {
         "key": camelot_cost(a.camelot, b.camelot),
         "bpm": _bpm_cost(a.bpm, b.bpm, policy),
         "energy_flow": _diff_cost(a.energy_out, b.energy_in),
         "vocal": _diff_cost(a.vocal_density, b.vocal_density),
+        "contrast": contrast,
     }
+
+
+def _contrast_costs(items: Sequence[SequenceItem],
+                    policy: SequencingPolicy) -> list[list[float]]:
+    """The ``contrast`` term of every ordered pair of ``items`` (by index)."""
+    n = len(items)
+    costs = [[0.0] * n for _ in range(n)]
+    measured = [i for i, item in enumerate(items) if item.features.sound is not None]
+    if len(measured) < 2 or policy.contrast_threshold <= 0:
+        return costs
+    sounds = [items[i].features.sound for i in measured]
+    distances = distance_matrix([s for s in sounds if s is not None])
+    for row, i in enumerate(measured):
+        for column, j in enumerate(measured):
+            distance = float(distances[row, column])
+            if i != j and not math.isnan(distance) and distance < policy.contrast_threshold:
+                costs[i][j] = 1.0 - distance / policy.contrast_threshold
+    return costs
 
 
 def _arc_term(features: TrackFeatures, position: float, policy: SequencingPolicy,
@@ -264,6 +296,8 @@ def evaluate_order(items: Sequence[SequenceItem], order: Sequence[str], *,
     arc_seconds = target_duration_seconds
     anchor = energy_anchor(items)
     by_id = {item.candidate_id: item for item in items}
+    index = {item.candidate_id: i for i, item in enumerate(items)}
+    contrast = _contrast_costs(items, policy)
     cost, terms, elapsed = 0.0, 0, 0.0
     previous: SequenceItem | None = None
     for candidate_id in order:
@@ -276,8 +310,9 @@ def evaluate_order(items: Sequence[SequenceItem], order: Sequence[str], *,
             cost += policy.weights.get("opening", 0.0) * _opening_term(item.features, anchor)
         terms += 1
         if previous is not None:
-            cost += _weighted(_transition_terms(previous.features, item.features, policy),
-                              policy)
+            cost += _weighted(_transition_terms(
+                previous.features, item.features, policy,
+                contrast[index[previous.candidate_id]][index[candidate_id]]), policy)
             terms += 1
         elapsed = start + item.duration_seconds
         previous = item
@@ -329,6 +364,7 @@ def sequence_tracks(items: Sequence[SequenceItem], *, duration_range: DurationRa
 
     arc_weight = policy.weights.get("energy_arc", 0.0)
     anchor = energy_anchor(ranked)
+    contrast = _contrast_costs(ranked, policy)
     beams = [_State(order=(), cost=0.0, terms=0, elapsed=0.0)]
     complete: list[_State] = []
     for _ in range(len(ranked)):
@@ -356,8 +392,9 @@ def sequence_tracks(items: Sequence[SequenceItem], *, duration_range: DurationRa
                 terms = state.terms + 1
                 if state.order:
                     previous = ranked[state.order[-1]]
-                    cost += _weighted(
-                        _transition_terms(previous.features, item.features, policy), policy)
+                    cost += _weighted(_transition_terms(
+                        previous.features, item.features, policy,
+                        contrast[state.order[-1]][i]), policy)
                     terms += 1
                 expansions.append(_State(order=(*state.order, i), cost=cost, terms=terms,
                                          elapsed=end))
@@ -385,7 +422,8 @@ def sequence_tracks(items: Sequence[SequenceItem], *, duration_range: DurationRa
     transitions = [
         {"from": ranked[a].candidate_id, "to": ranked[b].candidate_id,
          **{k: round(v, 4) for k, v in
-            _transition_terms(ranked[a].features, ranked[b].features, policy).items()}}
+            _transition_terms(ranked[a].features, ranked[b].features, policy,
+                              contrast[a][b]).items()}}
         for a, b in pairwise(best.order)
     ]
     report = {

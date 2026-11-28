@@ -183,7 +183,7 @@ def test_the_energy_stays_level_and_the_video_opens_on_its_most_typical_track() 
     """Owner, 2026-11-03 (growth spec: open on the most representative track, no abrupt
     jumps; background music has nothing that stands out): v3 lays a flat arc at the
     pool's median energy and favours the track nearest that median as the opener."""
-    assert DEFAULT_SEQUENCING_POLICY.version == "seq-beam-v3"
+    assert DEFAULT_SEQUENCING_POLICY.version == "seq-beam-v4"
     assert {offset for _, offset in DEFAULT_SEQUENCING_POLICY.energy_arc} == {0.0}
     pool = [_item("loud", energy=0.9), _item("quiet", energy=0.2),
             _item("mid_a", energy=0.5), _item("typical", energy=0.52),
