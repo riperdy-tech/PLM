@@ -644,7 +644,7 @@ function startCard(s) {
   const [minMinutes, maxMinutes] = s.minutes_range || [20, 120];
   const keepLength = lengthSelect ? lengthSelect.value : '90';
   styleSelect = h('select', { 'data-keep': '1' },
-    h('option', { value: '' }, 'Let P2 pick (avoids the last 2 videos\' styles)'),
+    h('option', { value: '' }, `Let P2 pick (avoids the last ${s.style_memory || 3} videos' styles)`),
     (styles.available || []).map((id) => {
       // P2 relaxes the cooldown for a style that is only cooling down (review #37).
       const until = (styles.cooling || {})[id];
