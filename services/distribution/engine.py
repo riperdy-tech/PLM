@@ -89,10 +89,8 @@ class DistributionEngine:
     Submissions and takedowns first pass the platform
     :class:`~plm_platform.execution.ExternalWriteGuard`. A write the guard does not
     permit raises :class:`~plm_platform.execution.ExternalWriteRefusedError` before
-    anything is persisted; the guard keeps the decision record. A funded write is settled
-    with the guard: committed once the distributor call returned, released when the
-    engine fails before calling it. A distributor call that raised leaves the
-    reservation held (outcome uncertain) for operator reconciliation.
+    anything is persisted; the guard keeps the decision record. A stored release under the
+    submission fingerprint is never submitted again.
     """
 
     def __init__(
@@ -114,8 +112,7 @@ class DistributionEngine:
 
         A submission decided in this call reports its decision. A duplicate replays a
         release submitted earlier, so it reports what must have been decided for that
-        write to happen: ``simulate`` for a mock distributor, ``execute`` for a real one
-        (whose spend is the ledger entry under the same capability and key).
+        write to happen: ``simulate`` for a mock distributor, ``execute`` for a real one.
         """
         if result.decisions:
             return [{"capability": d.capability, "idempotency_key": d.idempotency_key,
@@ -192,18 +189,11 @@ class DistributionEngine:
         )
 
         # 4. Persist Tracks
-        try:
-            for track in package.tracks:
-                insert_track(session, track)
-        except Exception:
-            self.write_guard.settle_external_write(
-                decision, performed=False, reason="tracks_not_persisted"
-            )
-            raise
+        for track in package.tracks:
+            insert_track(session, track)
 
         # 5. Submit to Distributor
         submission_res = self.client.submit_release(package)
-        self.write_guard.settle_external_write(decision, performed=True)
 
         # 6. Build Initial Delivery Targets
         standard_stores = [
@@ -319,11 +309,10 @@ class DistributionEngine:
         if not release.provider_release_id:
             raise ValueError(f"Release {release_id} has no provider_release_id")
 
-        decision = self._require_write(
+        self._require_write(
             CAPABILITY_TAKEDOWN, f"{release.submission_fingerprint}:takedown", now=now
         )
         takedown_res = self.client.request_takedown(release.provider_release_id)
-        self.write_guard.settle_external_write(decision, performed=True)
 
         update_release_status(
             session,

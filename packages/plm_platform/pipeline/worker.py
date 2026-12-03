@@ -10,10 +10,7 @@ plm_platform.pipeline.worker:REGISTRATIONS`` (compose service ``pipeline-worker`
   service token ``PLM_SERVICE_TOKEN`` and the publishing / release / FX / learning
   configuration from ``PLM_PIPELINE_CONFIG_FILE`` (:mod:`.config`; a missing section
   makes the step that needs it refuse);
-* platform operations over ``ops``: the budget ledger in ``PLM_BUDGET_LEDGER_CURRENCY``,
-  read for the run's write costs (unset: the outcome step refuses, never free spend; the
-  phases' guards reserve, not the pipeline), and the exception queue with the reviewer
-  directory from ``PLM_PIPELINE_REVIEWERS_FILE`` (a JSON ``{"actor": ["role", ...]}``;
+* platform operations over ``ops``: the exception queue with the reviewer directory from ``PLM_PIPELINE_REVIEWERS_FILE`` (a JSON ``{"actor": ["role", ...]}``;
   unset: nobody holds a role, so no reviewable hold can resume).
 """
 
@@ -27,8 +24,6 @@ import httpx
 from ..config import load_settings
 from ..db import build_engine, session_factory
 from ..exceptions import NO_REVIEWERS, ExceptionQueue, StaticReviewerDirectory
-from ..execution import load_execution_settings
-from ..ledger import BudgetLedger
 from ..service_urls import service_urls
 from ..temporal import TaskQueue, WorkerSet
 from .activities import PlatformOperations, build_activities
@@ -51,13 +46,10 @@ def build_registrations() -> tuple[WorkerSet, ...]:
         for phase, url in service_urls().items()
     }
     factory = session_factory(build_engine(settings))
-    currency = load_execution_settings().budget_currency
-    ledger = None if currency is None else BudgetLedger(factory, currency=currency)
     reviewers_file = os.environ.get(REVIEWERS_FILE_VAR, "").strip()
     reviewers = (StaticReviewerDirectory.from_json_file(reviewers_file) if reviewers_file
                  else NO_REVIEWERS)
-    platform = PlatformOperations(factory, queue=ExceptionQueue(reviewers=reviewers),
-                                  ledger=ledger)
+    platform = PlatformOperations(factory, queue=ExceptionQueue(reviewers=reviewers))
     return (
         WorkerSet(
             task_queue=TaskQueue.PIPELINE,

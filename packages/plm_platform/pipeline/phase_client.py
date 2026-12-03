@@ -7,8 +7,8 @@
 * A refusal by a phase's external-write guard (``409`` with an ErrorShape code
   ``external_write_<decision>``): :class:`ExternalWriteRefused`, non-retryable. It names
   the capability, the guard's decision and reason, and the hold that resolves it: a
-  budget refusal is ``BUDGET_RESERVATION_REFUSED``, a missing authorization or a
-  non-live policy ``EXTERNAL_WRITE_NOT_AUTHORIZED``; a reason the guard does not declare
+  missing authorization or a non-live policy ``EXTERNAL_WRITE_NOT_AUTHORIZED``; a reason
+  the guard does not declare
   is left unclassified, so the hold policy treats it as an unmapped hard stop.
 * Any other definite refusal (4xx with the receiver's ErrorShape ``code``):
   :class:`PhaseRequestRefused`, non-retryable; the request itself must change.
@@ -35,13 +35,11 @@ import httpx
 from temporalio import activity
 
 from ..config import SERVICE_TOKEN_HEADER, SERVICE_TOKEN_VAR
-from ..ledger import Reason
 from ..outbox import IDEMPOTENCY_KEY_HEADER
 from ..temporal import Phase, ValidationFailure
 
 __all__ = [
     "AUTHORIZATION_HOLD_REASON",
-    "BUDGET_HOLD_REASON",
     "EXTERNAL_WRITE_CODE_PREFIX",
     "MANUAL_AUDIO_HOLD_REASON",
     "SIMULATED_PUBLICATION_HOLD_REASON",
@@ -63,7 +61,6 @@ EXTERNAL_WRITE_CODE_PREFIX: Final[str] = "external_write_"
 """P7 and P8 answer a write their guard did not permit with ``409`` and the code
 ``external_write_<decision>`` and the message ``"<capability> not performed: <reason>"``."""
 
-BUDGET_HOLD_REASON: Final[str] = "BUDGET_RESERVATION_REFUSED"
 AUTHORIZATION_HOLD_REASON: Final[str] = "EXTERNAL_WRITE_NOT_AUTHORIZED"
 MANUAL_AUDIO_HOLD_REASON: Final[str] = "MANUAL_AUDIO_AWAITED"
 """P4 waits for songs the owner makes on suno.com (reason ``manual_audio_awaited``)."""
@@ -77,19 +74,12 @@ UNCLASSIFIED_WRITE_HOLD_REASON: Final[str] = "EXTERNAL_WRITE_REFUSED"
 """Not in the hold policy on purpose: a guard reason nobody declared holds as an
 unmapped hard stop (fail closed, ``policy_mapped = False``)."""
 
-_BUDGET_REASONS: Final[frozenset[str]] = frozenset(
-    {reason.value for reason in Reason if reason is not Reason.RESERVED}
-    | {"budget_ledger_unavailable", "budget_ledger_not_configured",
-       "budget_reservation_replayed"}
-)
-"""Ledger refusal codes plus missing-ledger and replayed-reservation guards.
-All stop real writes and require evidence before a workflow is resumed."""
 
 _AUTHORIZATION_REASONS: Final[frozenset[str]] = frozenset({
     "missing_idempotency_key", "policy_read_only", "policy_dry_run", "policy_shadow",
     "no_authorization", "authorization_expired",
 })
-"""Every non-budget reason ``ExternalWriteGuard._decide`` can answer with."""
+"""Every reason ``ExternalWriteGuard._decide`` itself can answer with."""
 
 _REFUSAL_MESSAGE: Final = re.compile(r"^(?P<capability>[\w.]+) not performed: (?P<reason>[\w.\-]+)")
 
@@ -128,7 +118,7 @@ class ExternalWriteRefused(PhaseRequestRefused):
 
     ``details`` travels on the Temporal failure: the workflow raises the hold named by
     ``hold_reason_code`` and, once it is cleared, retries the step with the same key,
-    so the service's guard reserves again against the new headroom.
+    so the service's guard decides again.
     """
 
     no_effect = True
@@ -141,9 +131,7 @@ class ExternalWriteRefused(PhaseRequestRefused):
         self.capability = match["capability"] if match else None
         self.guard_decision = code.removeprefix(EXTERNAL_WRITE_CODE_PREFIX)
         self.guard_reason = match["reason"] if match else None
-        if self.guard_reason in _BUDGET_REASONS:
-            self.hold_reason_code = BUDGET_HOLD_REASON
-        elif self.guard_reason in _AUTHORIZATION_REASONS:
+        if self.guard_reason in _AUTHORIZATION_REASONS:
             self.hold_reason_code = AUTHORIZATION_HOLD_REASON
         elif self.guard_reason == "manual_audio_awaited":
             self.hold_reason_code = MANUAL_AUDIO_HOLD_REASON
@@ -163,8 +151,6 @@ class ExternalWriteRefused(PhaseRequestRefused):
             "guard_reason": self.guard_reason,
             "refusing_phase": self.phase.name,
         }
-        if self.hold_reason_code == BUDGET_HOLD_REASON:
-            details["ledger_reason"] = self.guard_reason
         if self.hold_reason_code == MANUAL_AUDIO_HOLD_REASON:
             for field in ("plan_ids", "awaiting"):
                 if isinstance(self.body.get(field), list):

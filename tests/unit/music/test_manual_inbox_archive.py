@@ -23,7 +23,6 @@ from plm_platform.clock import FixedClock
 from tests.support.music_db import create_music_engine, music_session
 from tests.unit.music.test_suno_manual_import import (
     NOW,
-    FreeBudget,
     _adapter,
     _drop,
     _guard,
@@ -33,23 +32,22 @@ from tests.unit.music.test_suno_manual_import import (
 )
 
 
-def _run(inbox: Path, budget: FreeBudget, session: object) -> object:
+def _run(inbox: Path, session: object) -> object:
     spec = adapt_track_spec(_spec())
     plan, variants = plan_generation(spec, created_at=NOW)
     engine = GenerationEngine(clock=FixedClock(NOW), storage=InMemoryArtifactStorage(),
-                              write_guard=_guard(budget))
+                              write_guard=_guard())
     return engine.execute_plan(session, plan=plan, variants=variants, spec=spec,  # type: ignore[arg-type]
                                provider_adapter=_adapter(inbox), checkpoint=session.commit)  # type: ignore[attr-defined]
 
 
 def test_an_imported_plan_moves_its_files_and_is_never_imported_again(tmp_path: Path) -> None:
-    budget = FreeBudget()
     with music_session(create_music_engine(static_pool=True)) as session:
-        first = _run(tmp_path, budget, session)
+        first = _run(tmp_path, session)
         stems = _stems(tmp_path)
         for tone, stem in enumerate(stems, start=1):
             _drop(tmp_path, stem, tone=tone)
-        done = _run(tmp_path, budget, session)
+        done = _run(tmp_path, session)
         assert done.status is PlanStatus.COMPLETED  # type: ignore[attr-defined]
         plan_id = done.plan_id  # type: ignore[attr-defined]
         folder = tmp_path / "imported" / plan_id
@@ -57,7 +55,7 @@ def test_an_imported_plan_moves_its_files_and_is_never_imported_again(tmp_path: 
         assert sorted(p.name for p in folder.iterdir()) == sorted(
             ["trk_manual_01.prompts.txt", "trk_manual_01.songs.json",
              *(f"{s}.wav" for s in stems), *(f"{s}.lyrics.txt" for s in stems)])
-        again = _run(tmp_path, budget, session)
+        again = _run(tmp_path, session)
         assert again.status is PlanStatus.COMPLETED  # type: ignore[attr-defined]
         assert len(list_generation_attempts(session, plan_id)) == 2  # nothing re-imported
         assert not (tmp_path / "trk_manual_01.prompts.txt").exists()
@@ -67,21 +65,20 @@ def test_an_imported_plan_moves_its_files_and_is_never_imported_again(tmp_path: 
 def test_moved_audio_counts_as_a_duplicate_and_a_replacement_keeps_its_name(
     tmp_path: Path,
 ) -> None:
-    budget = FreeBudget()
     with music_session(create_music_engine(static_pool=True)) as session:
-        _run(tmp_path, budget, session)
+        _run(tmp_path, session)
         stems = _stems(tmp_path)
         for tone, stem in enumerate(stems, start=1):
             _drop(tmp_path, stem, tone=tone)
-        done = _run(tmp_path, budget, session)
+        done = _run(tmp_path, session)
         plan_id = done.plan_id  # type: ignore[attr-defined]
         replace_candidate(session, done.candidates[0].candidate_id, now=NOW)  # type: ignore[attr-defined]
         session.commit()
-        waiting = _run(tmp_path, budget, session)
+        waiting = _run(tmp_path, session)
         assert waiting.awaiting_audio[0] == f"{stems[0]}-r2.wav is missing"  # type: ignore[attr-defined]
         (tmp_path / f"{stems[0]}-r2.wav").write_bytes(_wav(tone=1))  # the moved song's audio
         (tmp_path / f"{stems[0]}-r2.lyrics.txt").write_text("la", encoding="utf-8")
-        again = _run(tmp_path, budget, session)
+        again = _run(tmp_path, session)
         assert again.awaiting_audio == [  # type: ignore[attr-defined]
             f"{stems[0]}-r2.wav is the same audio as imported/{plan_id}/{stems[0]}.wav"]
 

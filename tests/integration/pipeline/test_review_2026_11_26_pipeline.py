@@ -13,7 +13,6 @@ from typing import Any
 
 import pytest
 from plm_platform.exceptions import ExceptionQueue
-from plm_platform.ledger import BudgetLedger
 from plm_platform.pipeline.activities import PlatformOperations
 from plm_platform.pipeline.client import start_pipeline
 from plm_platform.pipeline.mock import MockPhaseSteps, ScriptedStep, default_scripts
@@ -33,7 +32,6 @@ from sqlalchemy.orm import Session, sessionmaker
 from temporalio.client import Client
 
 from tests.integration.pipeline.support import (
-    CURRENCY,
     OPTIONS,
     QUEUE,
     new_run,
@@ -71,7 +69,7 @@ async def test_a_platform_outage_longer_than_the_attempt_limit_does_not_end_the_
     """#9: a platform activity failing more often than ``platform_maximum_attempts``
     (a database restart) is retried until the platform is back; the run completes."""
     platform = FlakyPlatform(
-        factory, queue=ExceptionQueue(), ledger=BudgetLedger(factory, currency=CURRENCY),
+        factory, queue=ExceptionQueue(),
         failing_sequence=2, failures=OPTIONS.platform_maximum_attempts)
     steps = MockPhaseSteps(_scripts())
     directive_id, workflow_id = new_run()
@@ -81,27 +79,6 @@ async def test_a_platform_outage_longer_than_the_attempt_limit_does_not_end_the_
 
     assert outcome.completed
     assert platform.failures == 0
-
-
-async def test_a_write_costs_refusal_holds_the_run_and_resumes_after_the_fix(
-    client: Client, factory: sessionmaker[Session], platform: PlatformOperations,
-) -> None:
-    """#9: no ledger currency makes write_costs refuse after the video is public; the
-    run holds as a platform fault instead of failing, and completes once fixed."""
-    broken = PlatformOperations(factory, queue=platform._queue, ledger=None)
-    steps = MockPhaseSteps(_scripts())
-    directive_id, workflow_id = new_run()
-    async with running(worker_for(client, steps, broken)):
-        handle = await start_run(client, directive_id, workflow_id)
-        held = await wait_until(handle, lambda s: s.state == "HELD", "the cost-read hold")
-        assert held.held_from == "LEARNING"
-        assert held.last_error_code == "STEP_PLATFORM_FAULT"
-        broken._ledger = BudgetLedger(factory, currency=CURRENCY)  # the operator's fix
-        await handle.signal(PipelineWorkflow.resume, ResumeSignal(
-            actor="otto", role="platform_owner", evidence={"platform_fix_ref": "ledger-set"}))
-        outcome: PipelineOutcome = await asyncio.wait_for(handle.result(), RESULT_TIMEOUT)
-
-    assert outcome.completed
 
 
 async def test_slow_processing_is_polled_past_the_step_attempt_limit(
@@ -230,7 +207,7 @@ async def test_a_resume_sent_while_the_hold_forms_is_not_dropped(
 ) -> None:
     """#13: the case is OPEN before the run records HELD; a resume sent in that window
     used to be ignored, leaving the run HELD although the Studio said "sent"."""
-    slow = SlowHeldPlatform(factory, queue=platform._queue, ledger=platform._ledger)
+    slow = SlowHeldPlatform(factory, queue=platform._queue)
     steps = MockPhaseSteps(_scripts(qa=QUARANTINE))
     directive_id, workflow_id = new_run()
     async with running(worker_for(client, steps, slow)):
@@ -363,7 +340,7 @@ async def test_a_run_started_before_the_continuation_also_survives_a_reset(
 
     steps = MockPhaseSteps(_scripts(qa=QUARANTINE))
     directive_id, workflow_id = new_run()
-    old = PreDeployPlatform(factory, queue=platform._queue, ledger=platform._ledger)
+    old = PreDeployPlatform(factory, queue=platform._queue)
     monkeypatch.setattr(temporal_workflow, "patched", pre_deploy)
     async with running(worker_for(client, steps, old)):
         handle = await start_run(client, directive_id, workflow_id)
@@ -479,7 +456,7 @@ async def test_a_refused_transition_leaves_a_failure_that_says_what_was_refused(
     the store holds a FAILED transition naming the refused one and the error."""
     from temporalio.client import WorkflowFailureError
 
-    refusing = RefusingPlatform(factory, queue=platform._queue, ledger=platform._ledger,
+    refusing = RefusingPlatform(factory, queue=platform._queue,
                                 refuse_state="RESEARCHED")
     steps = MockPhaseSteps(_scripts())
     directive_id, workflow_id = new_run()
@@ -501,7 +478,7 @@ async def test_a_refused_hold_ends_the_run_with_a_failure_record(
 ) -> None:
     """#9 remainder: when the queue refuses a hold for good the run cannot wait; it ends
     FAILED with ``hold_not_raised`` and the hold it wanted, instead of a bare failure."""
-    refusing = RefusingPlatform(factory, queue=platform._queue, ledger=platform._ledger,
+    refusing = RefusingPlatform(factory, queue=platform._queue,
                                 refuse_hold=True)
     steps = MockPhaseSteps(_scripts(qa=QUARANTINE))
     directive_id, workflow_id = new_run()

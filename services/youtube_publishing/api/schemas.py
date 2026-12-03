@@ -44,8 +44,7 @@ class PublishResponse(BaseModel):
     published_at: datetime | None = None
     external_writes: list[dict[str, str]] = Field(default_factory=list)
     """One receipt per external write the publication comprises: ``capability``,
-    ``idempotency_key``, the guard's ``decision`` and ``reason`` (R5). The spend of an
-    executed write is the ledger entry under (capability, key)."""
+    ``idempotency_key``, the guard's ``decision`` and ``reason`` (R5)."""
 
 
 class AttemptStatusResponse(BaseModel):

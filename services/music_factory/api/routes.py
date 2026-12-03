@@ -266,9 +266,9 @@ def build_router(
         """Execute a planned generation run.
 
         Every provider call is authorized by the write guard (``music.generate``, key =
-        attempt id, budget from the ledger). A refusal stops the plan before the call:
+        attempt id). A refusal stops the plan before the call:
         409 ``external_write_<decision>`` with ``detail.reason`` (the guard's code,
-        e.g. ``budget_ledger_unavailable``, ``no_authorization``, ``policy_dry_run``,
+        e.g. ``no_authorization``, ``authorization_expired``, ``policy_dry_run``,
         ``exhausted``); work done before the stop is kept, and re-executing resumes.
 
         ``provider`` picks the owner's song tool for this plan instead of the service's

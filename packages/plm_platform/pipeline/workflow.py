@@ -18,14 +18,14 @@ here, deterministically; the store makes each write idempotent).
   failure is the platform's (a ``PlatformFault`` such as a P4 plan that failed without a
   policy refusal, or a ``ValidationFailure`` such as a P6 render its own QA blocked) and
   holds the same way as ``STEP_PLATFORM_FAULT``.
-* **Budget (R5).** The pipeline reserves nothing. The phase's external-write guard is
-  the single reservation at the write boundary (P4 generation, P7 upload, P8
-  submission). A guard refusal (a ``409`` with the guard's reason) raises a reviewable
-  hold: ``BUDGET_RESERVATION_REFUSED`` for a budget reason, ``EXTERNAL_WRITE_NOT_AUTHORIZED``
-  for a missing authorization or a non-live policy. A resume retries the step with the
-  same key, so the guard reserves again against the new headroom and a write is never
-  reserved twice. The cost a step records is what the phase reports; the run's spend is
-  read from the ledger entries of the writes the guards report (``write_costs``).
+* **External writes (R5).** The phase's external-write guard decides each write at its
+  boundary (P4 generation, P7 upload, P8 submission). A guard refusal (a ``409`` with the
+  guard's reason) raises a reviewable hold, ``EXTERNAL_WRITE_NOT_AUTHORIZED`` for a
+  missing authorization or a non-live policy. A resume retries the step with the same
+  key, and the phase's own records keep a write from happening twice.
+  (``BUDGET_RESERVATION_REFUSED`` belonged to the cost ledger, removed by ADR-0046; it is
+  no longer raised.) The cost a step records is what the phase reports; the run's write
+  costs are stated by ``write_costs`` (every external write is free).
 * **Playlist supply (R5, owner decision 2026-10-15).** A playlist is accepted anywhere in
   its declared duration range and is never published short. When P6 reports a package's
   cleared supply short of the minimum, the run tops it up inside ``ASSEMBLING``: P3
@@ -1205,9 +1205,9 @@ class PipelineWorkflow:
         return result
 
     async def _write_costs(self) -> list[WriteCost] | None:
-        """The run's write costs from the ledger; ``None`` when the run ended.
+        """The run's write costs; ``None`` when the run ended.
 
-        Review 2026-11-26 #9: a business refusal here (no ledger currency configured)
+        Review 2026-11-26 #9: a business refusal here (then: no ledger currency configured)
         came after the video was public and failed the run. It holds the run as a
         platform fault instead; the platform owner's resume reads the costs again."""
         if not workflow.patched(PATCH_PLATFORM_FAULTS):

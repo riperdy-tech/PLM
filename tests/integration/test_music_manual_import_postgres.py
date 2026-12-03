@@ -27,7 +27,6 @@ from tests.integration.test_music_paid_attempt_checkpoints_postgres import (
 )
 from tests.unit.music.test_suno_manual_import import (
     NOW,
-    FreeBudget,
     _adapter,
     _drop,
     _guard,
@@ -59,12 +58,11 @@ def test_a_concurrent_run_waits_and_imports_nothing_twice(
 ) -> None:
     spec = adapt_track_spec(_spec())
     plan, variants = plan_generation(spec, created_at=NOW)
-    budget = FreeBudget()
     settings = _adapter(tmp_path)._settings
 
     def run(adapter: SunoManualAdapter, out: dict[str, Any]) -> None:
         engine = GenerationEngine(clock=FixedClock(NOW), storage=InMemoryArtifactStorage(),
-                                  write_guard=_guard(budget))
+                                  write_guard=_guard())
         with Session(isolated_music_db) as session:
             out["result"] = engine.execute_plan(session, plan=plan, variants=variants,
                                                 spec=spec, provider_adapter=adapter,

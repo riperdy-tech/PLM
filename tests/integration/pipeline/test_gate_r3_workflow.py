@@ -2,11 +2,10 @@
 
 Controlled mock phase steps (:class:`~plm_platform.pipeline.mock.MockPhaseSteps`) run in
 an in-process worker; everything else is real: the Temporal server, the workflow, the
-platform activities, the cost ledger, the exception queue and the ``ops`` tables. Since
-R5 the paid mock steps fund their writes through a real ``ExternalWriteGuard`` over the
-ledger, standing in for the phase's guard (the pipeline itself reserves nothing). These
-tests prove the runtime (durability, persistence, budget, holds), not the phases: a
-mock step is never evidence that a phase works (AGENTS.md).
+platform activities, the exception queue and the ``ops`` tables. Since R5 the paid mock
+steps decide their writes through a real ``ExternalWriteGuard``, standing in for the
+phase's guard. These tests prove the runtime (durability, persistence, holds), not the
+phases: a mock step is never evidence that a phase works (AGENTS.md).
 """
 
 from __future__ import annotations
@@ -19,9 +18,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 
 import pytest
-import sqlalchemy as sa
 from plm_platform.exceptions import ExceptionQueue
-from plm_platform.ledger import EntryStatus, budget_entries
 from plm_platform.pipeline.activities import PlatformOperations
 from plm_platform.pipeline.mock import MockPhaseSteps, ScriptedStep, default_scripts
 from plm_platform.pipeline.states import PipelineState, Step
@@ -46,7 +43,6 @@ from temporalio.exceptions import WorkflowAlreadyStartedError
 
 from tests.integration.pipeline.support import (
     OPTIONS,
-    Budget,
     guarded_steps,
     new_run,
     running,
@@ -80,14 +76,6 @@ def _scripts(**overrides: ScriptedStep) -> dict[Step, ScriptedStep]:
     return scripts
 
 
-def _entries(factory: sessionmaker[Session], workflow_id: str) -> list[sa.Row[tuple[object, ...]]]:
-    with factory() as session:
-        return list(session.execute(
-            sa.select(budget_entries).where(
-                budget_entries.c.idempotency_key.like(f"{workflow_id}:%"))
-            .order_by(budget_entries.c.capability)))
-
-
 def _assert_contiguous(factory: sessionmaker[Session], workflow_id: str) -> None:
     rows = transitions(factory, workflow_id)
     assert [t.sequence for t in rows] == list(range(1, len(rows) + 1))
@@ -96,21 +84,21 @@ def _assert_contiguous(factory: sessionmaker[Session], workflow_id: str) -> None
 
 
 async def test_happy_path_reaches_learning_and_persists_every_transition(
-    client: Client, factory: sessionmaker[Session], budget: Budget, platform: PlatformOperations,
+    client: Client, factory: sessionmaker[Session], platform: PlatformOperations,
 ) -> None:
     """Proves: one run walks IDEA -> ... -> LEARNING on Temporal; every transition is in
     ``ops`` in order with its step, attempt, timestamps, provider ids, and the paid steps'
-    costs as Money with a basis (provider-reported vs the reserved estimate) as the
-    phase's guard committed them; the ledger holds one committed entry per paid step
-    (one reservation each, by the guard); LEARNING starts only after the declared
+    costs as Money with a basis as the phase reported them; the outcome step reads one
+    committed, free write per paid step (each decided by the guard); LEARNING starts only
+    after the declared
     outcome horizon elapsed after publication (durable timer); a second run for the same
     directive is refused at start."""
-    steps = guarded_steps(factory, _scripts())
+    steps = guarded_steps(_scripts())
     directive_id, workflow_id = new_run()
     async with running(worker_for(client, steps, platform)):
         handle = await start_run(client, directive_id, workflow_id)
         outcome: PipelineOutcome = await asyncio.wait_for(handle.result(), RESULT_TIMEOUT)
-        # One run per directive: its ledger keys, effects and history belong to that run.
+        # One run per directive: its keys, effects and history belong to that run.
         with pytest.raises(WorkflowAlreadyStartedError):
             await start_run(client, directive_id, workflow_id)
 
@@ -136,17 +124,17 @@ async def test_happy_path_reaches_learning_and_persists_every_transition(
     assert (Decimal(generated.cost.amount), generated.cost.currency) == (Decimal("2.5"), "USD")
     assert generated.cost_basis == "provider_reported"
     uploaded = by_step[Step.UPLOAD.value]
-    assert uploaded.cost is not None and Decimal(uploaded.cost.amount) == Decimal("0.5")
-    assert uploaded.cost_basis == "reserved_estimate"  # the mock reported no upload cost
+    assert uploaded.cost is None  # the mock reported no upload cost
     submitted = by_step[Step.SUBMIT_DISTRIBUTION.value]
     assert submitted.cost is not None and submitted.cost_basis == "provider_reported"
     for unpaid in (Step.RESEARCH, Step.QA, Step.EVALUATE_OUTCOME):
         assert by_step[unpaid.value].cost is None  # nothing reported: no invented zero
 
-    entries = _entries(factory, workflow_id)
-    assert sorted(e.capability for e in entries) == [
+    costs = by_step[Step.EVALUATE_OUTCOME.value].inputs["costs"]
+    assert sorted(c["capability"] for c in costs) == [
         "distribution.submit", "music.generate", "youtube.upload"]
-    assert {e.status for e in entries} == {EntryStatus.COMMITTED.value}
+    assert {(c["status"], c["basis"]) for c in costs} == {("committed", "free_external_write")}
+    assert {Decimal(c["actual"]["amount"]) for c in costs} == {Decimal(0)}
 
     analyzing = next(t for t in rows if t.to_state is PipelineState.ANALYZING)
     learning = next(t for t in rows if t.to_state is PipelineState.LEARNING)
@@ -162,17 +150,15 @@ async def test_happy_path_reaches_learning_and_persists_every_transition(
     assert run.completed_at is not None and run.last_sequence == len(HAPPY_PATH)
 
 
-async def test_worker_killed_mid_paid_activity_holds_the_replay_and_never_repeats_it(
-    client: Client, factory: sessionmaker[Session], budget: Budget, platform: PlatformOperations,
+async def test_worker_killed_mid_paid_activity_never_repeats_it(
+    client: Client, factory: sessionmaker[Session], platform: PlatformOperations,
 ) -> None:
     """Proves: the worker running a paid activity is shut down after the activity's
     effect but before it returned; the run stays RUNNING on the server; a new worker
-    picks it up and retries the activity with the same idempotency key, and the guard
-    refuses the retry because the key's reservation already exists (ADR-0041: a
-    replayed reservation is not permission for a second paid call). The run is HELD
-    from GENERATING under a budget hold for the budget owner, the effect happened once
-    and the reservation stays RESERVED: the outcome must be reconciled, not retried."""
-    steps = guarded_steps(factory, _scripts(
+    picks it up and retries the activity with the same idempotency key; the effect
+    already recorded under that key is answered, not applied again, so the effect
+    happened once and the run completes."""
+    steps = guarded_steps(_scripts(
         generate=ScriptedStep(**{**default_scripts()[Step.GENERATE].__dict__,
                                  "block_after_effect_on_first_attempt": True})))
     directive_id, workflow_id = new_run()
@@ -190,71 +176,13 @@ async def test_worker_killed_mid_paid_activity_holds_the_replay_and_never_repeat
 
     second = worker_for(client, steps, platform, identity=f"gate-b-{uuid.uuid4().hex[:6]}")
     async with running(second):
-        held = await wait_until(handle, lambda s: s.state == "HELD", "the replay hold")
-        await asyncio.sleep(1.0)  # give a wrongly-repeated paid effect time to show up
-        assert held.held_from == PipelineState.GENERATING.value
-        assert held.last_error_code == "budget_reservation_replayed"
-        with factory() as session:
-            case = ExceptionQueue().require(session, held.open_case_ids[0])
-        await handle.terminate(reason="R3 test: the held replay is reconciled, not resumed")
-
-    assert len(steps.calls_for(Step.GENERATE)) >= 2, "the killed attempt was never retried"
-    assert steps.effect_counts[generate_key] == 1
-    assert case.reason_code == "BUDGET_RESERVATION_REFUSED"
-    assert case.reviewer_role == "budget_owner" and case.origin_phase == "P4"
-    assert case.details["ledger_reason"] == "budget_reservation_replayed"
-    rows = transitions(factory, workflow_id)
-    assert [t.to_state.value for t in rows] == HAPPY_PATH[:4] + ["HELD"]
-    assert rows[-1].hold_case_ids == (case.id,)
-    _assert_contiguous(factory, workflow_id)
-    entries = _entries(factory, workflow_id)
-    assert [(e.capability, e.status) for e in entries] == [
-        ("music.generate", EntryStatus.RESERVED.value)]
-
-
-async def test_exhausted_budget_holds_the_run_and_never_calls_the_paid_activity(
-    client: Client, factory: sessionmaker[Session], budget: Budget, platform: PlatformOperations,
-) -> None:
-    """Proves: with the generation ceiling exhausted the phase's guard refuses the write,
-    a BUDGET_RESERVATION_REFUSED hold (reviewable, budget owner, raised for P4) is
-    raised, the run is HELD from GENERATING, no generation happened and no ledger entry
-    exists for it. After the operator raises the ceiling and the budget owner resumes
-    with the evidence, the step is retried, the guard reserves again and the run
-    completes with exactly one generation."""
-    ceiling_id = budget.set_capability_ceiling("music.generate", "0")
-    steps = guarded_steps(factory, _scripts())
-    directive_id, workflow_id = new_run()
-    async with running(worker_for(client, steps, platform)):
-        handle = await start_run(client, directive_id, workflow_id)
-        held = await wait_until(handle, lambda s: s.state == "HELD", "the budget hold")
-        assert held.held_from == PipelineState.GENERATING.value
-        assert held.last_error_code == "capability_budget_exhausted"
-        await asyncio.sleep(1.0)  # give a wrongly-applied paid effect time to show up
-        assert steps.effects_for(Step.GENERATE) == 0
-        assert [e for e in _entries(factory, workflow_id) if e.capability == "music.generate"] == []
-
-        with factory() as session:
-            case = ExceptionQueue().require(session, held.open_case_ids[0])
-        assert case.reason_code == "BUDGET_RESERVATION_REFUSED"
-        assert case.hold_class.value == "REVIEWABLE_QUARANTINE"
-        assert case.reviewer_role == "budget_owner" and case.origin_phase == "P4"
-        assert case.details["ledger_reason"] == "capability_budget_exhausted"
-        rows = transitions(factory, workflow_id)
-        assert rows[-1].to_state is PipelineState.HELD and rows[-1].hold_case_ids == (case.id,)
-
-        budget.set_capability_ceiling("music.generate", "10")  # the operator's change
-        await signal_and_wait(handle, lambda: handle.signal(
-            PipelineWorkflow.resume, ResumeSignal(actor="olga", role="budget_owner", evidence={
-                "budget_change_ref": ceiling_id, "budget_approval_ref": "approval-1"})))
         outcome: PipelineOutcome = await asyncio.wait_for(handle.result(), RESULT_TIMEOUT)
 
     assert outcome.completed
-    assert steps.effects_for(Step.GENERATE) == 1
-    generated = [e for e in _entries(factory, workflow_id) if e.capability == "music.generate"]
-    assert len(generated) == 1 and generated[0].status == EntryStatus.COMMITTED.value
-    states = [t.to_state.value for t in transitions(factory, workflow_id)]
-    assert states[:7] == ["IDEA", "RESEARCHED", "POLICY_CHECKED", "GENERATING", "HELD",
-                          "GENERATING", "GENERATED"]
+    assert len(steps.calls_for(Step.GENERATE)) >= 2, "the killed attempt was never retried"
+    assert steps.effect_counts[generate_key] == 1
+    assert [t.to_state.value for t in transitions(factory, workflow_id)] == HAPPY_PATH
+    _assert_contiguous(factory, workflow_id)
 
 
 QUARANTINE = ScriptedStep(outputs={"disposition": "QUARANTINED", "holds": [
@@ -266,7 +194,7 @@ HARD_STOP = ScriptedStep(outputs={"disposition": "QUARANTINED", "holds": [
 
 
 async def test_reviewable_quarantine_resumes_only_for_an_authorized_reviewer_with_evidence(
-    client: Client, factory: sessionmaker[Session], budget: Budget, platform: PlatformOperations,
+    client: Client, factory: sessionmaker[Session], platform: PlatformOperations,
 ) -> None:
     """Proves: a QA quarantine raises its hold and the run is HELD from QA; a resume by an
     actor without the reviewer role, then by the reviewer without the required evidence,
@@ -318,7 +246,7 @@ async def test_reviewable_quarantine_resumes_only_for_an_authorized_reviewer_wit
 
 
 async def test_hard_stop_refuses_a_generic_approve_and_proceeds_only_on_external_evidence(
-    client: Client, factory: sessionmaker[Session], budget: Budget, platform: PlatformOperations,
+    client: Client, factory: sessionmaker[Session], platform: PlatformOperations,
 ) -> None:
     """Proves: a COPYRIGHT_DISPUTE hard stop refuses a resume from an admin (generic
     approve) and even from the case's own reviewer role with full evidence

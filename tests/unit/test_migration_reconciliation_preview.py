@@ -58,8 +58,8 @@ def test_draft_merge_has_one_head_and_preserves_both_revisions(
     draft_graph: ScriptDirectory,
 ) -> None:
     # The original merge remains immutable even when later revisions
-    # (currently 0044c) extend the same single-head chain.
-    assert draft_graph.get_heads() == ["0044c_song_audio_features"]
+    # (currently 0045) extend the same single-head chain.
+    assert draft_graph.get_heads() == ["0045_drop_cost_ledger"]
     assert draft_graph.get_bases() == ["0001_baseline"]
     merge = draft_graph.get_revision(MERGE_REV)
     assert merge is not None
@@ -136,10 +136,12 @@ def test_draft_merge_node_has_no_schema_operations() -> None:
 def test_installed_revisions_form_one_head_without_changing_historical_sql() -> None:
     active = Config(str(ROOT / "alembic.ini"))
     current = ScriptDirectory.from_config(active)
-    # 0040/0041 (P4), 0042 (P6), 0043 (P7), 0044b (P9) and 0044c (P6) are code-only
-    # extensions. The original merged 0038 branches and 0039 SQL remain installed
-    # byte-for-byte.
-    assert current.get_heads() == ["0044c_song_audio_features"]
+    # 0040/0041 (P4), 0042 (P6), 0043 (P7), 0044b (P9), 0044c (P6) and 0045 (ops) are
+    # code-only extensions. The original merged 0038 branches and 0039 SQL remain
+    # installed byte-for-byte.
+    assert current.get_heads() == ["0045_drop_cost_ledger"]
+    assert current.get_revision(
+        "0045_drop_cost_ledger").down_revision == "0044c_song_audio_features"
     assert current.get_revision(
         "0044c_song_audio_features").down_revision == "0044b_video_performance"
     assert current.get_revision(

@@ -1,11 +1,11 @@
-"""R5: the playlist top-up loop and the single write-boundary reservation, on compose
-Temporal and PostgreSQL.
+"""R5: the playlist top-up loop and the write-boundary guard, on compose Temporal and
+PostgreSQL.
 
 Controlled mock phase steps (:class:`~plm_platform.pipeline.mock.MockPhaseSteps`) run in
 an in-process worker; the Temporal server, the workflow, the platform activities, the
-ledger, the exception queue and the ``ops`` tables are real. Where a test funds writes,
-the mock's paid steps go through a real ``ExternalWriteGuard`` over the ledger, standing
-in for the phase's guard. These prove the workflow's decisions, not the phases.
+exception queue and the ``ops`` tables are real. Where a test guards writes, the mock's
+paid steps go through a real ``ExternalWriteGuard``, standing in for the phase's guard.
+These prove the workflow's decisions, not the phases.
 """
 
 from __future__ import annotations
@@ -14,9 +14,7 @@ import asyncio
 from datetime import timedelta
 
 import pytest
-import sqlalchemy as sa
 from plm_platform.exceptions import ExceptionQueue
-from plm_platform.ledger import EntryStatus, budget_entries
 from plm_platform.pipeline.activities import PlatformOperations
 from plm_platform.pipeline.http import PlaylistSupplyShort
 from plm_platform.pipeline.mock import MockPhaseSteps, ScriptedStep, default_scripts
@@ -29,7 +27,6 @@ from sqlalchemy.orm import Session, sessionmaker
 from temporalio.client import Client
 
 from tests.integration.pipeline.support import (
-    Budget,
     guarded_steps,
     new_run,
     running,
@@ -67,17 +64,8 @@ def _key(workflow_id: str, name: str) -> str:
     return idempotency_key(workflow_id, name)
 
 
-def _generate_entries(factory: sessionmaker[Session], workflow_id: str) -> list[sa.Row[tuple[object, ...]]]:
-    with factory() as session:
-        return list(session.execute(
-            sa.select(budget_entries).where(
-                budget_entries.c.idempotency_key.like(f"{workflow_id}:%"),
-                budget_entries.c.capability == "music.generate")
-            .order_by(budget_entries.c.idempotency_key)))
-
-
 async def test_a_short_playlist_is_topped_up_then_published(
-    client: Client, factory: sessionmaker[Session], budget: Budget, platform: PlatformOperations,
+    client: Client, factory: sessionmaker[Session], platform: PlatformOperations,
 ) -> None:
     """Proves: P6's short supply makes the run extend, generate, QA and assemble again
     inside ASSEMBLING, each round under its own idempotency keys, with the extension sized
@@ -114,7 +102,7 @@ async def test_a_short_playlist_is_topped_up_then_published(
 
 
 async def test_the_top_up_is_bounded_then_holds_for_a_production_owner(
-    client: Client, factory: sessionmaker[Session], budget: Budget, platform: PlatformOperations,
+    client: Client, factory: sessionmaker[Session], platform: PlatformOperations,
 ) -> None:
     """Proves: after ``max_topup_rounds`` (2) rounds still short, the run holds with
     PLAYLIST_SUPPLY_SHORT (reviewable, production owner, origin P6) and publishes
@@ -154,7 +142,7 @@ async def test_the_top_up_is_bounded_then_holds_for_a_production_owner(
 
 
 async def test_p3s_extension_bound_holds_at_once(
-    client: Client, factory: sessionmaker[Session], budget: Budget, platform: PlatformOperations,
+    client: Client, factory: sessionmaker[Session], platform: PlatformOperations,
 ) -> None:
     """Proves: when P3 refuses to extend past its declared bound, the run holds with
     PLAYLIST_SUPPLY_SHORT immediately, without generating for that round."""
@@ -177,56 +165,13 @@ async def test_p3s_extension_bound_holds_at_once(
                for t in rows)
 
 
-async def test_a_top_up_refused_by_budget_holds_and_reserves_each_write_once(
-    client: Client, factory: sessionmaker[Session], budget: Budget, platform: PlatformOperations,
-) -> None:
-    """Proves: the generation guard's capability ceiling funds the first generation but
-    not the top-up; the run holds with BUDGET_RESERVATION_REFUSED from ASSEMBLING and the
-    top-up's write has no ledger entry; after the operator raises the ceiling and the
-    budget owner resumes, the top-up is reserved once and committed. The ledger then holds
-    exactly one entry per generation key: the pipeline reserved nothing itself."""
-    ceiling_id = budget.set_capability_ceiling("music.generate", "2.50")
-    steps = guarded_steps(factory, _scripts(assemble=_short_for(1)))
-    directive_id, workflow_id = new_run()
-    async with running(worker_for(client, steps, platform)):
-        handle = await start_run(client, directive_id, workflow_id)
-        held = await wait_until(handle, lambda s: s.state == "HELD", "the budget hold")
-        assert held.held_from == PipelineState.ASSEMBLING.value
-        assert held.last_error_code == "capability_budget_exhausted"
-        entries = _generate_entries(factory, workflow_id)
-        assert [e.idempotency_key for e in entries] == [_key(workflow_id, "generate")]
-        with factory() as session:
-            case = ExceptionQueue().require(session, held.open_case_ids[0])
-        assert (case.reason_code, case.origin_phase) == ("BUDGET_RESERVATION_REFUSED", "P4")
-        assert case.details["idempotency_key"] == _key(workflow_id, "generate.r1")
-
-        budget.set_capability_ceiling("music.generate", "10")
-        await signal_and_wait(handle, lambda: handle.signal(
-            PipelineWorkflow.resume, ResumeSignal(actor="olga", role="budget_owner", evidence={
-                "budget_change_ref": ceiling_id, "budget_approval_ref": "approval-1"})))
-        outcome: PipelineOutcome = await asyncio.wait_for(handle.result(), RESULT_TIMEOUT)
-
-    assert outcome.completed
-    entries = _generate_entries(factory, workflow_id)
-    assert [e.idempotency_key for e in entries] == [_key(workflow_id, "generate"),
-                                                    _key(workflow_id, "generate.r1")]
-    assert {e.status for e in entries} == {EntryStatus.COMMITTED.value}
-    assert steps.effects_for(Step.GENERATE) == 2
-    top_up = next(t for t in transitions(factory, workflow_id)
-                  if t.step == "generate" and t.idempotency_key == _key(workflow_id,
-                                                                        "generate.r1")
-                  and t.to_state is PipelineState.ASSEMBLING)
-    assert top_up.cost is not None and top_up.cost_basis == "provider_reported"
-
-
 async def test_a_write_without_an_operator_authorization_holds_for_the_platform_owner(
-    client: Client, factory: sessionmaker[Session], budget: Budget, platform: PlatformOperations,
+    client: Client, factory: sessionmaker[Session], platform: PlatformOperations,
 ) -> None:
     """Proves: a live upload with no operator authorization is refused by the phase's
-    guard before any effect or reservation; the run holds with
-    EXTERNAL_WRITE_NOT_AUTHORIZED (reviewable, platform owner, origin P7), not with a
-    budget hold."""
-    steps = guarded_steps(factory, _scripts(),
+    guard before any effect; the run holds with EXTERNAL_WRITE_NOT_AUTHORIZED
+    (reviewable, platform owner, origin P7)."""
+    steps = guarded_steps(_scripts(),
                           authorized=("music.generate", "distribution.submit"))
     directive_id, workflow_id = new_run()
     async with running(worker_for(client, steps, platform)):
@@ -236,12 +181,9 @@ async def test_a_write_without_an_operator_authorization_holds_for_the_platform_
         assert held.last_error_code == "no_authorization"
         with factory() as session:
             case = ExceptionQueue().require(session, held.open_case_ids[0])
-            uploads = list(session.execute(sa.select(budget_entries).where(
-                budget_entries.c.idempotency_key.like(f"{workflow_id}:%"),
-                budget_entries.c.capability == "youtube.upload")))
         assert (case.reason_code, case.reviewer_role, case.origin_phase) == (
             "EXTERNAL_WRITE_NOT_AUTHORIZED", "platform_owner", "P7")
-        assert uploads == [] and steps.effects_for(Step.UPLOAD) == 0
+        assert steps.effects_for(Step.UPLOAD) == 0
         await handle.signal(PipelineWorkflow.cancel, CancelSignal(actor="test", reason="done"))
         outcome: PipelineOutcome = await asyncio.wait_for(handle.result(), RESULT_TIMEOUT)
     assert outcome.final_state == "CANCELLED"

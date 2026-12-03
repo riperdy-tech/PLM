@@ -35,7 +35,7 @@ Executing the plan then imports those files.
   ``PLM_SUNO_ACCOUNT_REF``); only a paid tier with an account on file yields terms.
   Nothing is inferred from the file.
 * **Import is a write.** It goes through the guard as :data:`IMPORT_CAPABILITY`, so the
-  owner authorizes it like any other capability (a ledger rate of 0 prices it). The
+  owner authorizes it like any other capability. The
   adapter declares ``costs_nothing``, so P4 imports it without a paid-job journal.
 """
 

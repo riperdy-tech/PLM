@@ -23,7 +23,7 @@ migration round-trip test). P5/P6/P7/P8 rows stay, like other append-only eviden
 
 Proves: P7 publishes the C6 package and replays it idempotently with its write receipts;
 P8 submits the release from P5's manifests, the package and the publication event and
-returns its ISRCs and C7 record; P7 reports the publication processed; the ledger read
+returns its ISRCs and C7 record; P7 reports the publication processed; the cost read
 turns simulated writes into recorded zeros; P9 measures the unit from the mock sources it
 ingested (labelled ``synthetic``), with no amount from the pipeline, and its outbox
 delivers the reward to the running P2. The learning step reaches P2 (a second test): it
@@ -63,7 +63,6 @@ from autonomous_ar.storage.models import (
 from autonomous_ar.storage.repositories import upsert_arm_state
 from plm_platform.config import SERVICE_TOKEN_HEADER, Settings
 from plm_platform.exceptions import ExceptionQueue
-from plm_platform.ledger import BudgetLedger
 from plm_platform.pipeline.activities import PlatformOperations
 from plm_platform.pipeline.config import load_pipeline_config
 from plm_platform.pipeline.http import (
@@ -277,8 +276,7 @@ def test_publish_distribute_measure_and_reward_step_by_step(stack: Run) -> None:
         _request(stack, Step.AWAIT_PROCESSING, {"upload": uploaded.outputs}, started)))
     published_at = datetime.fromisoformat(processed.outputs["published_at"])
 
-    platform = PlatformOperations(stack.factory, queue=ExceptionQueue(),
-                                  ledger=BudgetLedger(stack.factory, currency="USD"))
+    platform = PlatformOperations(stack.factory, queue=ExceptionQueue())
     costs = asyncio.run(platform.write_costs(WriteCostsRequest(
         receipts=tuple(receipts + submitted.outputs["external_writes"]),
         requested_at=started)))

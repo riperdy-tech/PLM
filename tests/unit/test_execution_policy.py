@@ -2,14 +2,13 @@
 
 The P7/P8 tests use spy clients that declare ``ProviderMode.REAL`` and record every
 call, standing in for a real adapter: they prove the provider is unreachable unless the
-guard grants a live, authorized, budgeted write.
+guard grants a live, authorized write.
 """
 
 from __future__ import annotations
 
 import json
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -19,7 +18,6 @@ from plm_contracts import ExecutionPolicy, ProviderMode
 from plm_platform.clock import FixedClock
 from plm_platform.config import SettingsError
 from plm_platform.execution import (
-    BudgetVerdict,
     CapabilityUnavailableError,
     ExecutionSettings,
     ExternalWriteGuard,
@@ -47,17 +45,6 @@ NOW = datetime(2026, 10, 13, 12, 0, tzinfo=UTC)
 NO_DOTENV = "does-not-exist.env"
 
 
-class AllowAll:
-    """Budget gate that funds every write, standing in for the R3 ledger."""
-
-    def __init__(self) -> None:
-        self.reservations: list[tuple[str, str, Decimal]] = []
-
-    def reserve(self, capability: str, idempotency_key: str, cost_estimate: Decimal) -> BudgetVerdict:
-        self.reservations.append((capability, idempotency_key, cost_estimate))
-        return BudgetVerdict(allowed=True, reason="funded")
-
-
 def _grant(capability: str, *, expires_at: datetime | None = None) -> WriteAuthorization:
     return WriteAuthorization(
         capability=capability,
@@ -71,13 +58,8 @@ def _guard(
     policies: dict[str, ExecutionPolicy],
     *,
     grants: tuple[WriteAuthorization, ...] = (),
-    budget: Any = None,
 ) -> ExternalWriteGuard:
-    return ExternalWriteGuard(
-        ExecutionSettings(policies=policies),
-        authorizations=grants,
-        budget=budget,
-    )
+    return ExternalWriteGuard(ExecutionSettings(policies=policies), authorizations=grants)
 
 
 def _decide(guard: ExternalWriteGuard, mode: ProviderMode = ProviderMode.REAL, **kw: Any) -> WriteDecision:
@@ -114,7 +96,7 @@ def test_read_only_denies_writes() -> None:
 
 
 def test_live_without_authorization_is_refused() -> None:
-    guard = _guard({"youtube.upload": ExecutionPolicy.LIVE}, budget=AllowAll())
+    guard = _guard({"youtube.upload": ExecutionPolicy.LIVE})
     decision = guard.authorize_external_write(
         "youtube.upload", provider_mode=ProviderMode.REAL, idempotency_key="k1", now=NOW
     )
@@ -126,7 +108,6 @@ def test_authorization_is_per_capability() -> None:
     guard = _guard(
         {"youtube.upload": ExecutionPolicy.LIVE},
         grants=(_grant("youtube.thumbnail"),),
-        budget=AllowAll(),
     )
     assert _decide(guard) is WriteDecision.DENY
 
@@ -135,7 +116,6 @@ def test_expired_authorization_is_refused() -> None:
     guard = _guard(
         {"youtube.upload": ExecutionPolicy.LIVE},
         grants=(_grant("youtube.upload", expires_at=NOW - timedelta(minutes=1)),),
-        budget=AllowAll(),
     )
     decision = guard.authorize_external_write(
         "youtube.upload", provider_mode=ProviderMode.REAL, idempotency_key="k1", now=NOW
@@ -143,38 +123,23 @@ def test_expired_authorization_is_refused() -> None:
     assert decision.reason == "authorization_expired"
 
 
-def test_live_authorized_without_budget_ledger_fails_closed() -> None:
+def test_live_authorized_executes() -> None:
     guard = _guard({"youtube.upload": ExecutionPolicy.LIVE}, grants=(_grant("youtube.upload"),))
     decision = guard.authorize_external_write(
         "youtube.upload", provider_mode=ProviderMode.REAL, idempotency_key="k1", now=NOW
     )
-    assert decision.decision is WriteDecision.DENY
-    assert decision.reason == "budget_ledger_unavailable"
+    assert decision.decision is WriteDecision.EXECUTE
+    assert decision.reason == "authorized"
 
 
-def test_live_authorized_and_funded_executes() -> None:
-    budget = AllowAll()
-    guard = _guard(
-        {"youtube.upload": ExecutionPolicy.LIVE}, grants=(_grant("youtube.upload"),), budget=budget
-    )
-    assert _decide(guard, cost_estimate=Decimal("1.50")) is WriteDecision.EXECUTE
-    assert budget.reservations == [("youtube.upload", "k1", Decimal("1.50"))]
-
-
-def test_caller_preflight_hold_denies_before_reserving_any_budget() -> None:
-    budget = AllowAll()
-    guard = _guard(
-        {"youtube.upload": ExecutionPolicy.LIVE},
-        grants=(_grant("youtube.upload"),),
-        budget=budget,
-    )
+def test_caller_preflight_hold_denies_an_authorized_write() -> None:
+    guard = _guard({"youtube.upload": ExecutionPolicy.LIVE}, grants=(_grant("youtube.upload"),))
     decision = guard.authorize_external_write(
         "youtube.upload", provider_mode=ProviderMode.REAL, idempotency_key="k1",
         preflight_refusal="caller_budget_exhausted", now=NOW,
     )
     assert decision.decision is WriteDecision.DENY
     assert decision.reason == "caller_budget_exhausted"
-    assert budget.reservations == []
     assert guard.decisions == [decision]
 
 
@@ -184,10 +149,7 @@ def test_missing_idempotency_key_is_refused_even_for_mocks() -> None:
 
 
 def test_policy_ceiling_tightens_but_never_loosens() -> None:
-    budget = AllowAll()
-    live = _guard(
-        {"youtube.upload": ExecutionPolicy.LIVE}, grants=(_grant("youtube.upload"),), budget=budget
-    )
+    live = _guard({"youtube.upload": ExecutionPolicy.LIVE}, grants=(_grant("youtube.upload"),))
     assert _decide(live, policy_ceiling=ExecutionPolicy.DRY_RUN) is WriteDecision.RECORD_INTENT
     dry = _guard({"youtube.upload": ExecutionPolicy.DRY_RUN})
     assert _decide(dry, policy_ceiling=ExecutionPolicy.LIVE) is WriteDecision.RECORD_INTENT
@@ -384,7 +346,7 @@ def test_p7_real_client_under_dry_run_policy_is_never_called() -> None:
 
 def test_p7_live_without_authorization_is_refused_before_any_write() -> None:
     policies = {c: ExecutionPolicy.LIVE for c in ("youtube.upload", "youtube.thumbnail", "youtube.playlist")}
-    result, client = _publish(_guard(policies, budget=AllowAll()))
+    result, client = _publish(_guard(policies))
     assert _yt_writes(client) == []
     assert result.attempt.state is PublishState.FAILED_RETRYABLE
     assert result.attempt.error_code == FailureReasonCode.EXTERNAL_WRITE_NOT_AUTHORIZED.value
@@ -392,19 +354,15 @@ def test_p7_live_without_authorization_is_refused_before_any_write() -> None:
 
 def test_p7_operating_mode_dry_run_caps_a_live_authorized_policy() -> None:
     caps = ("youtube.upload", "youtube.thumbnail", "youtube.playlist")
-    guard = _guard(
-        {c: ExecutionPolicy.LIVE for c in caps}, grants=tuple(_grant(c) for c in caps), budget=AllowAll()
-    )
+    guard = _guard({c: ExecutionPolicy.LIVE for c in caps}, grants=tuple(_grant(c) for c in caps))
     result, client = _publish(guard, OperatingMode.DRY_RUN)
     assert _yt_writes(client) == []
     assert result.attempt.state is PublishState.INTENT_RECORDED
 
 
-def test_p7_live_authorized_and_funded_publishes() -> None:
+def test_p7_live_authorized_publishes() -> None:
     caps = ("youtube.upload", "youtube.thumbnail", "youtube.playlist")
-    guard = _guard(
-        {c: ExecutionPolicy.LIVE for c in caps}, grants=tuple(_grant(c) for c in caps), budget=AllowAll()
-    )
+    guard = _guard({c: ExecutionPolicy.LIVE for c in caps}, grants=tuple(_grant(c) for c in caps))
     result, client = _publish(guard)
     assert result.is_success
     assert set(_yt_writes(client)) == _YT_WRITES
@@ -442,7 +400,7 @@ def test_p8_real_client_under_dry_run_is_never_called_and_nothing_persists() -> 
 
 def test_p8_live_without_authorization_is_refused() -> None:
     client = SpyRealDistributor()
-    guard = _guard({"distribution.submit": ExecutionPolicy.LIVE}, budget=AllowAll())
+    guard = _guard({"distribution.submit": ExecutionPolicy.LIVE})
     engine = DistributionEngine(client, write_guard=guard)
     with distribution_db_session() as session:
         pkg, artist = _create_sample_package(session)
@@ -457,7 +415,6 @@ def test_p8_takedown_needs_its_own_grant() -> None:
     guard = _guard(
         {"distribution.submit": ExecutionPolicy.LIVE, "distribution.takedown": ExecutionPolicy.LIVE},
         grants=(_grant("distribution.submit"),),
-        budget=AllowAll(),
     )
     engine = DistributionEngine(client, write_guard=guard)
     with distribution_db_session() as session:
@@ -470,9 +427,7 @@ def test_p8_takedown_needs_its_own_grant() -> None:
 
 def test_p7_real_client_never_uploads_placeholder_bytes() -> None:
     caps = ("youtube.upload", "youtube.thumbnail", "youtube.playlist")
-    guard = _guard(
-        {c: ExecutionPolicy.LIVE for c in caps}, grants=tuple(_grant(c) for c in caps), budget=AllowAll()
-    )
+    guard = _guard({c: ExecutionPolicy.LIVE for c in caps}, grants=tuple(_grant(c) for c in caps))
     client = SpyRealYouTubeClient()
     engine = YouTubePublishingEngine(client, chunk_size=512, write_guard=guard, clock=FixedClock(NOW), clearance=p5_clearing_test_track())
     manifest = _sample_manifest()

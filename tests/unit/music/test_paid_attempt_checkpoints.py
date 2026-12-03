@@ -35,7 +35,6 @@ from tests.support.music_db import create_music_engine, music_session
 from tests.unit.music.test_write_guard_and_idempotency import (
     ENV,
     CountingRealProvider,
-    RecordingBudget,
     _live_guard,
     _spec,
 )
@@ -64,7 +63,7 @@ def _execute(engine_db: Any, provider: Any, *, storage: Any = None,
     spec = adapt_track_spec(_spec())
     plan, variants = plan_generation(spec, created_at=NOW)
     engine = GenerationEngine(clock=FixedClock(NOW), storage=storage or InMemoryArtifactStorage(),
-                              write_guard=_live_guard(RecordingBudget()))
+                              write_guard=_live_guard())
     session: Session = music_session(engine_db)
     try:
         return engine.execute_plan(
@@ -169,7 +168,7 @@ def test_api_execute_keeps_paid_attempts_when_the_request_fails(
     app = create_app(
         session_factory=lambda: music_session(db), settings=settings,
         storage=MinioArtifactStorage(platform, client=FakeMinio()),  # type: ignore[arg-type]
-        write_guard=_live_guard(RecordingBudget()), clock=FixedClock(NOW),
+        write_guard=_live_guard(), clock=FixedClock(NOW),
     )
     from fastapi.testclient import TestClient
 

@@ -158,10 +158,10 @@ def test_upload_publishes_the_c6_package_on_the_configured_channel() -> None:
 def test_upload_turns_a_guard_refusal_into_its_hold() -> None:
     world = _upload_world(lambda r: httpx.Response(409, json={"detail": {
         "code": "external_write_deny", "field_paths": [],
-        "message": "youtube.upload not performed: budget_exhausted"}}))
+        "message": "youtube.upload not performed: authorization_expired"}}))
     with pytest.raises(ExternalWriteRefused) as raised:
         asyncio.run(world.steps().upload(_request(Step.UPLOAD, {"assemble": ASSEMBLED})))
-    assert raised.value.details["hold_reason_code"] == "BUDGET_RESERVATION_REFUSED"
+    assert raised.value.details["hold_reason_code"] == "EXTERNAL_WRITE_NOT_AUTHORIZED"
 
     intent = _upload_world({"attempt_id": "att-1", "manifest_id": "man-1",
                             "state": "intent_recorded", "external_writes": [

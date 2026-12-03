@@ -7,12 +7,10 @@ halves, implemented separately:
   :class:`~plm_platform.pipeline.mock.MockPhaseSteps` is the controllable test
   implementation; :class:`~plm_platform.pipeline.http.HttpPhaseSteps` calls the phase
   APIs.
-* :class:`PlatformActivities`: record a transition, read what the run's external writes
-  cost from the ledger, raise a hold, authorize a resume, record an external resolution.
-  (The pipeline reserves no budget itself since R5: each phase's write guard does.)
+* :class:`PlatformActivities`: record a transition, state what the run's external writes
+  cost, raise a hold, authorize a resume, record an external resolution.
   :class:`PlatformOperations` implements them over ``ops`` with the platform modules
-  (:class:`~plm_platform.ledger.BudgetLedger`,
-  :class:`~plm_platform.exceptions.ExceptionQueue`, :class:`.store.PipelineStore`).
+  (:class:`~plm_platform.exceptions.ExceptionQueue`, :class:`.store.PipelineStore`).
 
 :func:`build_activities` turns both into named Temporal activities. The adapters:
 
@@ -53,7 +51,6 @@ from ..exceptions import (
     ResumeDecision,
     ReviewDecision,
 )
-from ..ledger import BudgetLedger, EntryStatus
 from ..temporal import CapabilityUnavailable, NonRetryableError, ValidationFailure
 from .states import PlatformActivity, Step, step_activity_name
 from .store import PipelineStore
@@ -74,8 +71,9 @@ from .types import (
 )
 
 __all__ = [
-    "BUDGET_LEDGER_NOT_CONFIGURED",
+    "FREE_WRITE",
     "SIMULATED_NO_SPEND",
+    "WRITE_COST_CURRENCY",
     "PhaseSteps",
     "PipelineActivities",
     "PlatformActivities",
@@ -87,13 +85,17 @@ __all__ = [
 
 logger = logging.getLogger(__name__)
 
-BUDGET_LEDGER_NOT_CONFIGURED = "budget_ledger_not_configured"
-"""Refusal when the worker has no ledger currency: no ledger is never read as unlimited
-budget or as free spend (mirrors :class:`~plm_platform.execution.NoBudgetLedger`)."""
-
 SIMULATED_NO_SPEND = "simulated_no_spend"
 """Cost basis of a write a mock provider simulated (guard decision ``simulate``): no
 external call was made, so no money was spent. A recorded zero, never an unknown."""
+
+FREE_WRITE = "free_external_write"
+"""Cost basis of an executed write. Every external write PLM makes costs nothing (the
+owner's song imports, YouTube uploads); the cost ledger was removed on 2026-12-04
+(ADR-0046), so a write is booked at zero."""
+
+WRITE_COST_CURRENCY = "USD"
+"""The currency the zero cost of a write is stated in."""
 
 class PhaseSteps(Protocol):
     """One coroutine per phase step. Each takes the step's idempotency key on the request
@@ -160,10 +162,8 @@ def _verdict(decision: ResumeDecision, status: CaseStatus) -> ResumeVerdict:
 class PlatformOperations:
     """:class:`PlatformActivities` over the ``ops`` schema (one transaction per call).
 
-    ``ledger=None`` (no ``PLM_BUDGET_LEDGER_CURRENCY``): the costs of executed writes
-    cannot be read and a simulated write's zero has no currency, so
-    :meth:`write_costs` refuses with :data:`BUDGET_LEDGER_NOT_CONFIGURED`. The exception queue's reviewer directory is
-    injected on ``queue``; its default grants nobody a role.
+    The exception queue's reviewer directory is injected on ``queue``; its default grants
+    nobody a role.
     """
 
     def __init__(
@@ -171,12 +171,10 @@ class PlatformOperations:
         session_factory: Callable[[], Session],
         *,
         queue: ExceptionQueue,
-        ledger: BudgetLedger | None,
         store: PipelineStore | None = None,
     ) -> None:
         self._session_factory = session_factory
         self._queue = queue
-        self._ledger = ledger
         self._store = store if store is not None else PipelineStore()
 
     async def record_transition(self, record: TransitionRecord) -> TransitionAck:
@@ -192,19 +190,13 @@ class PlatformOperations:
         return await asyncio.to_thread(self._write_costs, request)
 
     def _write_costs(self, request: WriteCostsRequest) -> list[WriteCost]:
-        """Each receipt's cost from the ledger.
+        """Each receipt's cost.
 
-        ``execute``: the ledger entry under (capability, key), as the guard settled it.
-        ``simulate``: zero in the ledger currency (no provider was called). ``deny`` and
-        ``record_intent`` performed no write. Anything else (``unreported``: the phase
-        gave no guard receipt) has an unknown cost. Nothing here invents an amount: an
-        executed write whose entry is still reserved, released or absent has an unknown
-        cost too.
+        ``execute``: zero (:data:`FREE_WRITE`, settled at ``requested_at``). ``simulate``:
+        zero (no provider was called). ``deny`` and ``record_intent`` performed no write.
+        Anything else (``unreported``: the phase gave no guard receipt) has an unknown cost.
         """
-        if self._ledger is None:
-            raise ValidationFailure(
-                f"{BUDGET_LEDGER_NOT_CONFIGURED}: the write costs of a run are read from the "
-                "budget ledger; set PLM_BUDGET_LEDGER_CURRENCY for the pipeline worker")
+        zero = MoneyAmount(amount="0", currency=WRITE_COST_CURRENCY)
         costs: list[WriteCost] = []
         for receipt in request.receipts:
             capability = str(receipt.get("capability") or "")
@@ -219,7 +211,7 @@ class PlatformOperations:
                 costs.append(WriteCost(
                     capability=capability, idempotency_key=key, decision=decision,
                     status="simulated", basis=SIMULATED_NO_SPEND, settled_at=None,
-                    actual=MoneyAmount(amount="0", currency=self._ledger.currency),
+                    actual=zero,
                     context=context))
                 continue
             if decision in ("deny", "record_intent"):
@@ -235,19 +227,10 @@ class PlatformOperations:
                                        actual=None, basis=None, settled_at=None,
                                        context=context))
                 continue
-            entry = self._ledger.entry(capability, key)
-            if entry is None:
-                costs.append(WriteCost(capability=capability, idempotency_key=key,
-                                       decision=decision, status="missing", actual=None,
-                                       basis=None, settled_at=None, context=context))
-                continue
-            committed = entry.status is EntryStatus.COMMITTED
             costs.append(WriteCost(
                 capability=capability, idempotency_key=key, decision=decision,
-                status=entry.status.value,
-                actual=money_amount(entry.actual) if committed else None,
-                basis=entry.actual_basis if committed else None,
-                settled_at=entry.settled_at if committed else None, context=context))
+                status="committed", actual=zero, basis=FREE_WRITE,
+                settled_at=request.requested_at, context=context))
         return costs
 
     async def raise_hold(self, request: HoldRequest) -> HoldInfo:
@@ -362,7 +345,7 @@ class PlatformOperations:
 def _failure_details(exc: BaseException, attempt: int) -> dict[str, Any]:
     details: dict[str, Any] = {
         "attempt": attempt,
-        # Only a failure that proves nothing was written frees a budget reservation.
+        # Only a failure that proves nothing was written is marked so.
         "no_effect": isinstance(exc, CapabilityUnavailable) or getattr(exc, "no_effect", False)
         is True,
     }

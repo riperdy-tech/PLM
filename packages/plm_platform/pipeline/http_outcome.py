@@ -15,11 +15,11 @@
   4. the release's monthly statements up to ``requested_at`` from P8
      (``GET /distribution/releases/{id}/statements``), each into
      ``POST /analytics/ingest/distributor``, received at ``requested_at``;
-  5. the unit's costs, from the ledger entries of the writes the phases' guards funded
-     (the ``costs`` input, read by the ``write_costs`` platform activity), one
+  5. the unit's costs, of the writes the phases' guards reported (the ``costs`` input,
+     stated by the ``write_costs`` platform activity: every external write is free), one
      incremental record per (category, month incurred) into
      ``POST /analytics/ingest/cost``.
-     A write whose cost is unknown (still reserved, unreported) refuses the step: an
+     A write whose cost is unknown (unreported) refuses the step: an
      unknown cost is never booked as zero;
   6. ``POST /analytics/evaluation/measure``: P9 computes the outcome from what it stored
      and enqueues the reward in its outbox. The pipeline passes no amount.
@@ -142,7 +142,7 @@ class OutcomeSteps(HttpStepsBase):
                            "releases", "submit_distribution outputs")
         costs = inputs.get("costs")
         if not isinstance(costs, list):
-            raise ValidationFailure("evaluate_outcome inputs: 'costs' (the ledger's view of "
+            raise ValidationFailure("evaluate_outcome inputs: 'costs' (the cost of each of "
                                     "the run's writes) is missing")
         by_package = {r["media_package_id"]: r for r in releases if isinstance(r, dict)}
         # A YouTube-only channel (``distribution.enabled = false``) has no release: nothing

@@ -1,9 +1,8 @@
-"""Gate R3 support: the compose Temporal and PostgreSQL, a budget for "now", reviewers.
+"""Gate R3 support: the compose Temporal and PostgreSQL, reviewers.
 
 Every run uses a fresh directive id, so its workflow id, idempotency keys, hold subjects
 and transition rows are its own. The append-only tables (``ops.pipeline_transitions``,
-``ops.exception_events``) keep their rows by design; the ledger rows the tests create
-(ceilings, rates and entries marked ``set_by = pipeline-gate-test``) are removed.
+``ops.exception_events``) keep their rows by design.
 
 The in-process worker serves ``TaskQueue.PIPELINE_ACCEPTANCE``, which no deployed worker
 polls, so the compose ``pipeline-worker`` (HTTP activities) never picks up a gate run.
@@ -16,8 +15,7 @@ import asyncio
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -26,20 +24,10 @@ import pytest
 import pytest_asyncio
 import sqlalchemy as sa
 from plm_contracts import ExecutionPolicy
-from plm_contracts.money import Money
-from plm_platform.clock import SystemClock
 from plm_platform.config import Settings, SettingsError, load_settings
 from plm_platform.db import build_engine, database_url
 from plm_platform.exceptions import ExceptionQueue, StaticReviewerDirectory
 from plm_platform.execution import ExecutionSettings, ExternalWriteGuard, WriteAuthorization
-from plm_platform.ledger import (
-    GLOBAL_SCOPE,
-    BudgetLedger,
-    PersistentBudgetGate,
-    budget_ceilings,
-    budget_entries,
-    budget_rates,
-)
 from plm_platform.pipeline.activities import PlatformOperations, build_activities
 from plm_platform.pipeline.client import pipeline_workflow_id, start_pipeline
 from plm_platform.pipeline.mock import MockPhaseSteps, ScriptedStep
@@ -55,8 +43,6 @@ from temporalio.worker import Worker
 REPO_ROOT = Path(__file__).resolve().parents[3]
 QUEUE = TaskQueue.PIPELINE_ACCEPTANCE
 SET_BY = "pipeline-gate-test"
-CURRENCY = "USD"
-RATES = {"music.generate": "1.00", "youtube.upload": "0.50", "distribution.submit": "1.00"}
 REVIEWERS = {
     "rita": ["rights_reviewer"],
     "olga": ["budget_owner"],
@@ -113,75 +99,25 @@ async def client(settings: Settings) -> AsyncIterator[Client]:
     yield temporal
 
 
-def _cleanup_budget(factory: sessionmaker[Session]) -> None:
-    with factory() as session:
-        ours = sa.select(budget_ceilings.c.ceiling_id).where(budget_ceilings.c.set_by == SET_BY)
-        session.execute(budget_entries.delete().where(
-            budget_entries.c.ceiling_id.in_(ours)
-            | budget_entries.c.capability_ceiling_id.in_(ours)
-            | budget_entries.c.idempotency_key.like("pipeline.gate-%")))
-        session.execute(budget_ceilings.delete().where(budget_ceilings.c.set_by == SET_BY))
-        session.execute(budget_rates.delete().where(budget_rates.c.set_by == SET_BY))
-        session.commit()
-
-
-@dataclass
-class Budget:
-    ledger: BudgetLedger
-    start: datetime
-    end: datetime
-    now: datetime
-
-    def set_capability_ceiling(self, capability: str, amount: str) -> str:
-        ceiling = self.ledger.set_ceiling(
-            limit=Money.of(amount, CURRENCY), period_start=self.start, period_end=self.end,
-            set_by=SET_BY, now=self.now, scope=f"capability:{capability}")
-        return ceiling.ceiling_id
-
-
-@pytest.fixture
-def budget(factory: sessionmaker[Session]) -> Iterator[Budget]:
-    """A global ceiling covering the Temporal server's "now" (workflow.now() is real time
-    here) and a rate card for the three paid capabilities."""
-    _cleanup_budget(factory)
-    now = datetime.now(UTC)
-    start = (now - timedelta(days=1)).replace(minute=0, second=0, microsecond=0)
-    end = start + timedelta(days=3)
-    ledger = BudgetLedger(factory, currency=CURRENCY)
-    ledger.set_ceiling(limit=Money.of("1000", CURRENCY), period_start=start, period_end=end,
-                       set_by=SET_BY, now=now, scope=GLOBAL_SCOPE)
-    for capability, amount in RATES.items():
-        ledger.set_rate(capability=capability, cost=Money.of(amount, CURRENCY),
-                        effective_from=start, set_by=SET_BY, now=now)
-    try:
-        yield Budget(ledger=ledger, start=start, end=end, now=now)
-    finally:
-        _cleanup_budget(factory)
-
-
 @pytest.fixture
 def platform(factory: sessionmaker[Session]) -> PlatformOperations:
     return PlatformOperations(
-        factory, queue=ExceptionQueue(reviewers=StaticReviewerDirectory(REVIEWERS)),
-        ledger=BudgetLedger(factory, currency=CURRENCY))
+        factory, queue=ExceptionQueue(reviewers=StaticReviewerDirectory(REVIEWERS)))
 
 
-def guarded_steps(factory: sessionmaker[Session], scripts: dict[Step, ScriptedStep], *,
+def guarded_steps(scripts: dict[Step, ScriptedStep], *,
                   authorized: tuple[str, ...] = tuple(PAID_STEP_CAPABILITIES.values()),
                   ) -> MockPhaseSteps:
     """Mock steps whose paid steps behave like a phase guarding a *live* write: the
     phase's guard (live policy, an operator authorization per capability in
-    ``authorized``, the persisted ledger) is the only reservation, under the step's
-    idempotency key (R5)."""
-    ledger = BudgetLedger(factory, currency=CURRENCY)
+    ``authorized``) decides each write under the step's idempotency key (R5)."""
     capabilities = tuple(PAID_STEP_CAPABILITIES.values())
     granted = datetime(2026, 1, 1, tzinfo=UTC)
     guard = ExternalWriteGuard(
         ExecutionSettings(policies=dict.fromkeys(capabilities, ExecutionPolicy.LIVE)),
         authorizations=[WriteAuthorization(capability=c, granted_by=SET_BY, granted_at=granted)
-                        for c in authorized],
-        budget=PersistentBudgetGate(ledger, clock=SystemClock()))
-    return MockPhaseSteps(scripts, guard=guard, ledger=ledger)
+                        for c in authorized])
+    return MockPhaseSteps(scripts, guard=guard)
 
 
 def new_run() -> tuple[str, str]:

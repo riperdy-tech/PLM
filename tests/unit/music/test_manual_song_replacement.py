@@ -25,7 +25,6 @@ from tests.unit.music.test_suno_manual_import import (
     ENV,
     HEADERS,
     NOW,
-    FreeBudget,
     _drop,
     _execute,
     _guard,
@@ -34,11 +33,11 @@ from tests.unit.music.test_suno_manual_import import (
 )
 
 
-def _complete(inbox: Path, budget: FreeBudget, session: Any) -> Any:
-    _execute(inbox, budget, session)  # the sheet
+def _complete(inbox: Path, session: Any) -> Any:
+    _execute(inbox, session)  # the sheet
     for tone, stem in enumerate(_stems(inbox), start=1):
         _drop(inbox, stem, tone=tone)
-    result, _ = _execute(inbox, budget, session)
+    result, _ = _execute(inbox, session)
     assert result.status is PlanStatus.COMPLETED
     return result
 
@@ -46,13 +45,12 @@ def _complete(inbox: Path, budget: FreeBudget, session: Any) -> Any:
 def test_a_replaced_song_is_asked_for_again_and_its_import_takes_its_place(
     tmp_path: Path,
 ) -> None:
-    budget = FreeBudget()
     db = create_music_engine(static_pool=True)
     with music_session(db) as session:
-        first = _complete(tmp_path, budget, session)
+        first = _complete(tmp_path, session)
         rejected, kept = first.candidates
         replace_candidate(session, rejected.candidate_id, now=NOW)
-        waiting, _ = _execute(tmp_path, budget, session)
+        waiting, _ = _execute(tmp_path, session)
         assert waiting.status is PlanStatus.RUNNING
         assert waiting.awaiting_audio == ["trk_manual_01-v1-r2.wav is missing",
                                           ("trk_manual_01-v1-r2.lyrics.txt is missing "
@@ -61,18 +59,18 @@ def test_a_replaced_song_is_asked_for_again_and_its_import_takes_its_place(
         assert "Save as: trk_manual_01-v1-r2.wav" in sheet
         assert "Replaces: trk_manual_01-v1.wav (rejected; make a new song)" in sheet
         _drop(tmp_path, "trk_manual_01-v1-r2", tone=1)  # the rejected song's own audio
-        again, _ = _execute(tmp_path, budget, session)
+        again, _ = _execute(tmp_path, session)
         assert any(p.startswith("trk_manual_01-v1-r2.wav is the same audio as")
                    for p in again.awaiting_audio)
         _drop(tmp_path, "trk_manual_01-v1-r2", tone=9)
-        done, _ = _execute(tmp_path, budget, session)
+        done, _ = _execute(tmp_path, session)
         assert done.status is PlanStatus.COMPLETED
         ids = [c.candidate_id for c in done.candidates]
         assert kept.candidate_id in ids and rejected.candidate_id not in ids and len(ids) == 2
         stored = get_candidate(session, rejected.candidate_id)
         assert stored is not None and stored.status is CandidateStatus.REJECTED
         replace_candidate(session, next(c for c in ids if c != kept.candidate_id), now=NOW)
-        third, _ = _execute(tmp_path, budget, session)
+        third, _ = _execute(tmp_path, session)
         assert third.awaiting_audio[0] == "trk_manual_01-v1-r3.wav is missing"
 
 
@@ -88,7 +86,7 @@ def test_the_replace_route_marks_the_song_replaced(tmp_path: Path, monkeypatch: 
         session_factory=lambda: music_session(engine),
         settings=load_music_factory_settings(platform=platform, default_provider="suno_manual"),
         storage=MinioArtifactStorage(platform, client=FakeMinio()),  # type: ignore[arg-type]
-        write_guard=_guard(FreeBudget()), clock=FixedClock(NOW)))
+        write_guard=_guard(), clock=FixedClock(NOW)))
     plan = client.post("/music/plans", json=_spec(), headers=HEADERS).json()
     url = f"/music/plans/{plan['plan_id']}/execute"
     client.post(url, json=_spec(), headers={**HEADERS, "Idempotency-Key": "a"})

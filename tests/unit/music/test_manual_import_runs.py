@@ -34,7 +34,6 @@ from tests.unit.music.test_suno_manual_import import (
     ENV,
     HEADERS,
     NOW,
-    FreeBudget,
     _drop,
     _guard,
     _spec,
@@ -56,7 +55,7 @@ def test_a_failed_import_can_be_tried_again_after_a_fix(tmp_path: Path) -> None:
     spec = adapt_track_spec(_spec())
     plan, variants = plan_generation(spec, created_at=NOW)
     engine = GenerationEngine(clock=FixedClock(NOW), storage=InMemoryArtifactStorage(),
-                              write_guard=_guard(FreeBudget()))
+                              write_guard=_guard())
     db = create_music_engine(static_pool=True)
     with music_session(db) as session:
         engine.execute_plan(session, plan=plan, variants=variants, spec=spec,
@@ -89,7 +88,7 @@ def _client(monkeypatch: pytest.MonkeyPatch, suno: Path, flow: Path) -> TestClie
         settings=load_music_factory_settings(platform=platform,
                                              default_provider="flow_music_manual"),
         storage=MinioArtifactStorage(platform, client=FakeMinio()),  # type: ignore[arg-type]
-        write_guard=_guard(FreeBudget()), clock=FixedClock(NOW)))
+        write_guard=_guard(), clock=FixedClock(NOW)))
 
 
 def test_a_plan_keeps_the_song_tool_its_run_chose(tmp_path: Path,

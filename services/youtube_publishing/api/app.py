@@ -19,7 +19,6 @@ from plm_platform.execution import (
     validate_integrations,
 )
 from plm_platform.health import health_router
-from plm_platform.ledger import budget_gate_for
 from plm_platform.testing.mock_outcomes import mock_outcome_model_from_env
 
 from ..analytics import MockYouTubeAnalytics, YouTubeAnalyticsSource
@@ -44,9 +43,7 @@ def create_app(
     Fails at boot when the configured YouTube provider mode has no implementation
     (only the mock exists today, unless a client is injected). ``clock`` is the one time
     source for every route, engine run and write-guard decision; the wall clock is used
-    only when none is injected. The write guard's budget gate is the persisted ledger
-    when ``PLM_BUDGET_LEDGER_CURRENCY`` is configured, else ``NoBudgetLedger`` (every live
-    write refused).
+    only when none is injected.
 
     The YouTube Analytics source is ``analytics`` when injected (``plm youtube serve``
     injects the real source for a real provider with OAuth credentials). Otherwise, for
@@ -91,12 +88,11 @@ def create_app(
             if clearance is None else clearance
         ),
         # Built per publish: the deployment's policies, the owner's grants as they are
-        # now (the dashboard writes one when the owner approves a package) and the
-        # budget ledger. A guard without grants refuses every live write.
+        # now (the dashboard writes one when the owner approves a package). A guard
+        # without grants refuses every live write.
         write_guard_factory=lambda: ExternalWriteGuard(
             execution_settings,
             authorizations=load_write_authorizations(),
-            budget=budget_gate_for(execution_settings, session_factory, clock=service_clock),
         ),
         media_bytes=artifact_bytes,
         analytics=analytics,

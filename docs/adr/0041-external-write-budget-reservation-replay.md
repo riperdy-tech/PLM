@@ -1,5 +1,7 @@
 # ADR-0041 — A replayed budget reservation must not reauthorize a paid call
 
+- Superseded 2026-12-04 by ADR-0046: the cost ledger was removed.
+
 - Status: Implemented in A–B code remediation on 2026-10-28; production deployment is not approved by this decision.
 - Scope: Shared `plm_platform` write guard and persistent budget ledger adapter (P4/P7/P8 external effects).
 - Owner: B03 budget and external-write idempotency.

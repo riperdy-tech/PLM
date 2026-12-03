@@ -1,4 +1,4 @@
-"""SQLite `ops` schema harness for the cost ledger unit tests (R3, ADR-0033).
+"""SQLite `ops` schema harness (an attached `ops` database, ADR-0033).
 
 In-memory by default (one shared connection). With ``directory`` it is file-based, so
 several threads hold separate connections and contend for SQLite's write lock the way
@@ -11,14 +11,13 @@ from pathlib import Path
 from typing import Any
 
 import sqlalchemy as sa
-from plm_platform.ledger import LEDGER_METADATA
 from sqlalchemy.orm import Session, sessionmaker
 
 __all__ = ["create_ops_engine", "ops_session_factory"]
 
 
-def create_ops_engine(directory: Path | None = None, *, with_tables: bool = True) -> sa.Engine:
-    """SQLite with an attached `ops` schema and (by default) the ledger tables created."""
+def create_ops_engine(directory: Path | None = None) -> sa.Engine:
+    """SQLite with an attached, empty `ops` schema."""
     if directory is None:
         engine = sa.create_engine(
             "sqlite+pysqlite:///:memory:",
@@ -37,8 +36,6 @@ def create_ops_engine(directory: Path | None = None, *, with_tables: bool = True
     def _attach(dbapi_connection: Any, _record: Any) -> None:
         dbapi_connection.execute(f"ATTACH DATABASE '{ops_target}' AS ops")
 
-    if with_tables:
-        LEDGER_METADATA.create_all(engine)
     return engine
 
 

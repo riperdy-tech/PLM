@@ -2,16 +2,13 @@
 
 **Paid calls go through the write guard (R5).** Every provider ``generate`` call is an
 external write: before it, :meth:`ExternalWriteGuard.authorize_external_write` decides it
-under capability ``music.generate`` with the attempt id as the idempotency key and no
-caller price (the ledger's rate card prices it, or refuses it as unpriced). Only
-``SIMULATE`` (a ``ProviderMode.MOCK`` provider, no budget needed) and ``EXECUTE`` (live,
-authorized, budget reserved) call the provider. Anything else stops the plan before the
-call, with the guard's reason code in :attr:`GenerationEngineResult.stopped_reason`. After
-an ``EXECUTE`` call the reservation is settled: committed at the reserved estimate when
-the provider accepted a job (it reports credits, not money), released only on an
-explicitly confirmed pre-submission refusal. A call that raises or has an ambiguous
-outcome is left reserved until independently reconciled. Accepted audio without a
-verified REAL-provider job ID cannot become an exportable candidate.
+under capability ``music.generate`` with the attempt id as the idempotency key. Only
+``SIMULATE`` (a ``ProviderMode.MOCK`` provider) and ``EXECUTE`` (live, authorized) call the
+provider. Anything else stops the plan before the call, with the guard's reason code in
+:attr:`GenerationEngineResult.stopped_reason`. A journaled paid call is recorded
+SUBMITTED before it is made, so a call that raises or has an ambiguous outcome blocks a
+re-buy until reconciled. Accepted audio without a verified REAL-provider job ID cannot
+become an exportable candidate.
 
 **Re-execution is resumable.** Running a plan again never pays twice for a variant that
 already succeeded: its stored candidate is reused, attempt numbering continues after the
@@ -287,24 +284,15 @@ class GenerationEngine:
 
         An adapter with ``costs_nothing`` (the owner's imports) is never bracketed: its
         run is one transaction, committed once at the end, so the plan row stays locked
-        and a concurrent run of the same plan waits for it instead of importing again.
-        Its guard reservations are committed after that commit and released if the run
-        raises, so a crashed import is imported again under the same attempt id.
+        and a concurrent run of the same plan waits for it instead of importing again. A
+        crashed import stores nothing, so it is imported again under the same attempt id.
         """
-        pending: list[GuardDecision] = []
-        try:
-            return self._execute_plan(
-                session, plan=plan, variants=variants, spec=spec,
-                provider_adapter=provider_adapter,
-                max_retries_per_variant=max_retries_per_variant,
-                checkpoint=checkpoint, pending_imports=pending,
-            )
-        except BaseException:
-            for decision in pending:
-                self.write_guard.settle_external_write(
-                    decision, performed=False, reason="import_not_stored",
-                )
-            raise
+        return self._execute_plan(
+            session, plan=plan, variants=variants, spec=spec,
+            provider_adapter=provider_adapter,
+            max_retries_per_variant=max_retries_per_variant,
+            checkpoint=checkpoint,
+        )
 
     def _execute_plan(
         self,
@@ -316,7 +304,6 @@ class GenerationEngine:
         provider_adapter: MusicProviderProtocol | None,
         max_retries_per_variant: int,
         checkpoint: Callable[[], None] | None,
-        pending_imports: list[GuardDecision],
     ) -> GenerationEngineResult:
         now = self.clock.now()
         from ..storage.repositories import get_generation_plan, list_creative_variants
@@ -532,7 +519,6 @@ class GenerationEngine:
                                    replacement=replacements.get(variant.variant_id, 0))
 
                 mode = provider_mode_of(adapter)
-                # The global ledger does not enforce this plan's own ceilings.
                 # A zero allowance, prior verified credit exhaustion, or
                 # unpriced prior paid credit usage must stop future paid calls.
                 # Remaining positive headroom alone is NOT an authorization:
@@ -543,7 +529,7 @@ class GenerationEngine:
                     # C3's live-provider allowlist controls real external writes.
                     # Explicit MOCK is a simulation, not a claim that this
                     # mock provider was commercially permitted by P3. It must
-                    # preserve mock provenance and never reserve paid budget.
+                    # preserve mock provenance.
                     if adapter.provider_id not in spec.allowed_providers:
                         plan_refusal = "plan_provider_not_allowed"
                     elif plan.budget_limit <= 0:
@@ -560,20 +546,10 @@ class GenerationEngine:
                     capability,
                     provider_mode=mode,
                     idempotency_key=att_id,
-                    cost_estimate=None,  # credits are not money: ledger rate card prices it
                     preflight_refusal=plan_refusal,
                     now=self.clock.now(),
                 )
                 decisions.append(decision)
-                if (free and decision.reason == "budget_reservation_replayed"
-                        and all(a.attempt_id != att_id for a in stored_attempts)):
-                    # A free run holds its plan row until it commits, so a key still
-                    # held with nothing stored belongs to a run that died before
-                    # settling it: skip it, as an abandoned import.
-                    retry_count += 1
-                    skipped += 1
-                    total_attempts -= 1
-                    continue
                 if not decision.decision.may_call_provider:
                     stopped = decision
                     errors.append(
@@ -588,22 +564,10 @@ class GenerationEngine:
                     # this request, leaves SUBMITTED on record and blocks a re-buy.
                     insert_generation_attempt(session, attempt)
                     checkpoint()
-                # A raise here leaves an EXECUTE reservation held (outcome unknown).
                 gen_res = adapter.generate(gen_req)
                 accepted = gen_res.status is AttemptStatus.SUCCEEDED or bool(
                     gen_res.provider_job_id
                 )
-                # Only an explicit, validated pre-submission refusal proves
-                # that a REAL request had no external effect. A FAILED response
-                # with no job ID may be a lost receipt after a charged submit;
-                # its reservation must stay held until reconciliation.
-                if free and accepted:
-                    pending_imports.append(decision)  # committed once the import is stored
-                elif mode is not ProviderMode.REAL or accepted or gen_res.confirmed_unsubmitted:
-                    self.write_guard.settle_external_write(
-                        decision, performed=accepted, actual_cost=None,
-                        reason="provider_confirmed_unsubmitted",
-                    )
 
                 if (
                     gen_res.status is AttemptStatus.SUCCEEDED
@@ -649,9 +613,8 @@ class GenerationEngine:
                         started_at=attempt.started_at,
                         submitted_at=attempt.submitted_at,
                         completed_at=self.clock.now(),
-                        # Credits do not establish a currency price. The
-                        # ops budget ledger independently reserves the known
-                        # rate-card estimate; P4 records money as UNKNOWN.
+                        # Credits do not establish a currency price: P4 records
+                        # money as UNKNOWN.
                         actual_cost=None,
                         money_basis="unpriced",
                         cost_currency=None,
@@ -766,7 +729,7 @@ class GenerationEngine:
                         # The provider accepted a billable request but
                         # returned no usable audio. An empty job ID must
                         # not turn this into a retryable no-charge refusal
-                        # after restart (the ledger already committed).
+                        # after restart.
                         failure_code=(
                             _CONFIRMED_NO_SUBMISSION_FAILURE
                             if mode is ProviderMode.REAL and gen_res.confirmed_unsubmitted
@@ -794,9 +757,8 @@ class GenerationEngine:
                     errors.append(gen_res.error_message or "Unknown failure")
                     if mode is ProviderMode.REAL and not gen_res.confirmed_unsubmitted:
                         # An accepted/charged job OR an ambiguous response
-                        # without a job ID needs reconciliation. The latter
-                        # keeps the independent ledger reservation held.
-                        # Neither can automatically buy another variant.
+                        # without a job ID needs reconciliation. Neither can
+                        # automatically buy another variant.
                         unresolved_live_job = True
                         errors.append("provider_job_reconciliation_required")
                         break
@@ -818,12 +780,6 @@ class GenerationEngine:
         )
         update_plan_status(session, plan.plan_id, final_status, finished_at=self.clock.now())
         session.flush()
-        if pending_imports:
-            if checkpoint is not None:
-                checkpoint()
-            for decision in pending_imports:
-                self.write_guard.settle_external_write(decision, performed=True)
-            pending_imports.clear()
         archive_plan = getattr(adapter, "archive_plan", None)
         if (archive_plan is not None and free and checkpoint is not None
                 and final_status is PlanStatus.COMPLETED):

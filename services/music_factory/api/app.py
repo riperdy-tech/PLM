@@ -16,7 +16,6 @@ from plm_platform.execution import (
     load_write_authorizations,
 )
 from plm_platform.health import health_router
-from plm_platform.ledger import budget_gate_for
 from sqlalchemy.orm import Session
 
 from ..config import MusicFactorySettings
@@ -43,8 +42,7 @@ def create_app(
 
     Paid generation goes through ``write_guard`` (R5). Unless one is injected, the guard
     uses the configured execution policies (``PLM_EXECUTION_POLICY__MUSIC_GENERATE``) and
-    the persisted budget ledger when ``PLM_BUDGET_LEDGER_CURRENCY`` is set, else
-    ``NoBudgetLedger`` (every live call refused), and the owner's time-limited grants from
+    the owner's time-limited grants from
     ``PLM_WRITE_AUTHORIZATIONS_FILE`` (none: every live call refused). A mock provider
     needs none of them.
     """
@@ -54,8 +52,6 @@ def create_app(
         write_guard = ExternalWriteGuard(
             execution_settings,
             authorizations=load_write_authorizations(),
-            budget=(budget_gate_for(execution_settings, session_factory, clock=service_clock)
-                    if session_factory is not None else None),
         )
     if storage is None and settings.platform is not None:
         storage = MinioArtifactStorage(settings.platform)

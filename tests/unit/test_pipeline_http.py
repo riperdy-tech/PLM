@@ -95,9 +95,6 @@ def test_a_connection_failure_is_retryable_and_no_token_is_refused() -> None:
 
 
 @pytest.mark.parametrize(("reason", "hold"), [
-    ("budget_exhausted", "BUDGET_RESERVATION_REFUSED"),
-    ("capability_budget_exhausted", "BUDGET_RESERVATION_REFUSED"),
-    ("budget_ledger_unavailable", "BUDGET_RESERVATION_REFUSED"),
     ("no_authorization", "EXTERNAL_WRITE_NOT_AUTHORIZED"),
     ("policy_dry_run", "EXTERNAL_WRITE_NOT_AUTHORIZED"),
     ("something_new", "EXTERNAL_WRITE_REFUSED"),
@@ -116,7 +113,6 @@ def test_a_write_guard_refusal_names_the_hold_its_reason_calls_for(reason: str,
     assert refusal.no_effect and refusal.capability == "distribution.submit"
     assert (refusal.guard_decision, refusal.guard_reason) == ("deny", reason)
     assert refusal.details["hold_reason_code"] == hold
-    assert ("ledger_reason" in refusal.details) is (hold == "BUDGET_RESERVATION_REFUSED")
 
 
 def test_a_409_that_is_not_a_guard_refusal_stays_an_ordinary_refusal() -> None:

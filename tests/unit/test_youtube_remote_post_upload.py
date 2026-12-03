@@ -117,7 +117,6 @@ def _simulated_authorized_guard() -> MagicMock:
         provider_mode=ProviderMode.REAL,
         policy=ExecutionPolicy.LIVE,
         idempotency_key=kwargs["idempotency_key"],
-        cost_estimate=None,
         decided_at=NOW,
     )
     return guard

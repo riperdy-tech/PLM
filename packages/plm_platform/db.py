@@ -53,7 +53,7 @@ SCHEMAS: Final[tuple[str, ...]] = (
 """The nine phase schemas in dependency (creation) order — P0 §4, R13-era layout."""
 
 PLATFORM_SCHEMA: Final[str] = "ops"
-"""Cross-phase runtime state owned by ``plm_platform`` (ADR-0033): the cost ledger, the
+"""Cross-phase runtime state owned by ``plm_platform`` (ADR-0033): the
 exception queue and the decision log. No phase owns it; phases reach it only through
 ``plm_platform`` APIs, never by writing its tables directly."""
 

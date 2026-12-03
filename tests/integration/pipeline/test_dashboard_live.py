@@ -41,7 +41,6 @@ from temporalio.client import Client
 
 from tests.integration.pipeline.support import (
     REVIEWERS,
-    Budget,
     new_run,
     running,
     start_run,
@@ -95,7 +94,7 @@ async def _open_case(client: httpx.AsyncClient, case_id: str) -> dict[str, Any] 
 
 
 async def test_dashboard_reads_a_held_run_and_its_resume_signals_the_workflow(
-    client: Client, factory: sessionmaker[Session], budget: Budget,
+    client: Client, factory: sessionmaker[Session],
     platform: PlatformOperations, dashboard: httpx.AsyncClient,
 ) -> None:
     steps = MockPhaseSteps(_scripts(qa=QUARANTINE))
@@ -156,7 +155,7 @@ async def test_dashboard_reads_a_held_run_and_its_resume_signals_the_workflow(
 
 
 async def test_dashboard_refuses_to_approve_a_hard_stop_and_signals_its_external_resolution(
-    client: Client, factory: sessionmaker[Session], budget: Budget,
+    client: Client, factory: sessionmaker[Session],
     platform: PlatformOperations, dashboard: httpx.AsyncClient,
 ) -> None:
     steps = MockPhaseSteps(_scripts(qa=HARD_STOP))

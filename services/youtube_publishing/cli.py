@@ -20,7 +20,6 @@ from plm_platform.execution import (
     load_execution_settings,
     load_write_authorizations,
 )
-from plm_platform.ledger import budget_gate_for
 
 from .analytics import RealYouTubeAnalytics
 from .client.mock import MockYouTubeClient
@@ -122,12 +121,10 @@ def cli_publish(
             client,
             clock=CLOCK,
             clearance=clearance_verifier_for(load_settings(), factory),
-            # The deployment's policies, the owner's grants and the budget ledger: a
-            # bare guard would decide every write under the default dry-run policy.
+            # The deployment's policies and the owner's grants: a bare guard would decide every write under the default dry-run policy.
             write_guard=ExternalWriteGuard(
                 exec_settings,
                 authorizations=load_write_authorizations(),
-                budget=budget_gate_for(exec_settings, factory, clock=CLOCK),
             ),
         )
         result = yt_engine.execute_publish(session, manifest, video_data=video_data,

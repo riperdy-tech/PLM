@@ -30,7 +30,6 @@ from sqlalchemy.orm import Session
 
 from tests.unit.music.test_paid_attempt_checkpoints import SecondCallRaises
 from tests.unit.music.test_write_guard_and_idempotency import (
-    RecordingBudget,
     _live_guard,
     _spec,
 )
@@ -79,7 +78,7 @@ def test_paid_attempts_survive_a_failed_request_on_postgres(
 
     def run() -> object:
         engine = GenerationEngine(clock=FixedClock(NOW), storage=InMemoryArtifactStorage(),
-                                  write_guard=_live_guard(RecordingBudget()))
+                                  write_guard=_live_guard())
         with Session(isolated_music_db) as session:
             try:
                 return engine.execute_plan(session, plan=plan, variants=variants, spec=spec,

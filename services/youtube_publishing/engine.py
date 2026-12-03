@@ -11,7 +11,6 @@ from plm_contracts.seams import ExperimentLineage
 from plm_platform.clearance import ClearanceVerifier, TrackRef
 from plm_platform.clock import Clock
 from plm_platform.execution import (
-    RESUMED_RESERVATION_REASON,
     ExternalWriteGuard,
     GuardDecision,
     WriteDecision,
@@ -84,17 +83,17 @@ class YouTubePublishingEngine:
 
     Every write to YouTube (upload, thumbnail, playlist placement) first passes the
     platform :class:`~plm_platform.execution.ExternalWriteGuard`. ``OperatingMode.DRY_RUN``
-    caps the policy at dry-run, so it can never upload to a real channel. A funded write
-    is settled with the guard after the provider call: committed once it returned,
-    released when the engine stops before calling. A provider call that raised leaves the
-    reservation held (outcome uncertain) for operator reconciliation.
+    caps the policy at dry-run, so it can never upload to a real channel. The publish
+    attempt is the record of what was written: a stored upload session is resumed (YouTube
+    says how far it got), a stored video id, thumbnail flag or playlist item is never
+    written again, so a retried call makes no second upload.
 
     Every timestamp the engine records comes from the injected ``clock``, so a run
     replays to identical attempt and publication records under a ``FixedClock``.
 
     ``decisions`` keeps every guard decision this engine asked for, in order;
     :meth:`write_receipts` turns a finished publication into the receipt of each write
-    it comprises, for callers that account for the spend (the pipeline, R5).
+    it comprises, for callers that report what was written (the pipeline, R5).
     """
 
     def __init__(
@@ -129,8 +128,7 @@ class YouTubePublishingEngine:
         A write decided in this call reports its decision. A write performed by an
         earlier call (a resumed attempt, a replayed publication) reports what must have
         been decided for it to happen: ``simulate`` for a mock client (the guard
-        simulates every mock write), ``execute`` for a real one. The spend of an executed
-        write is the ledger entry under (capability, key). A publication that did not
+        simulates every mock write), ``execute`` for a real one. A publication that did not
         complete reports only this call's decisions (e.g. a recorded intent).
         """
         decided = {d.capability: d for d in self.decisions}
@@ -159,7 +157,6 @@ class YouTubePublishingEngine:
 
     def _authorize(
         self, capability: str, manifest: PublishManifest, operating_mode: OperatingMode,
-        *, resuming: bool = False,
     ) -> GuardDecision:
         ceiling = ExecutionPolicy.DRY_RUN if operating_mode is OperatingMode.DRY_RUN else None
         decision = self.write_guard.authorize_external_write(
@@ -168,7 +165,6 @@ class YouTubePublishingEngine:
             idempotency_key=self.write_key(manifest, capability),
             policy_ceiling=ceiling,
             now=self._clock.now(),
-            resuming=resuming,
         )
         self.decisions.append(decision)
         return decision
@@ -263,28 +259,6 @@ class YouTubePublishingEngine:
         updated = get_publish_attempt_by_id(session, attempt.attempt_id)
         return PublishingEngineResult(attempt=updated or attempt, error=message)
 
-    def _release_not_performed(
-        self, session: Session, attempt: PublishAttempt, pending: GuardDecision | None,
-        exc: Exception,
-    ) -> None:
-        """Release the reservation of a write that definitely did not happen (review #31).
-
-        Definitely not performed: YouTube refused the request (a 4xx, ``refused``), or an
-        upload failed before any upload session existed (no bytes could have been sent).
-        Otherwise the outcome is unknown and the reservation stays held, so a retry
-        resumes it. A resumed reservation also stays held: an earlier call under the same
-        key may have performed the write.
-        """
-        if pending is None or pending.reason == RESUMED_RESERVATION_REASON:
-            return
-        refused = isinstance(exc, YouTubeClientError) and exc.refused
-        if not refused and pending.capability == CAPABILITY_UPLOAD:
-            current = get_publish_attempt_by_id(session, attempt.attempt_id)
-            refused = current is not None and not current.upload_session_uri
-        if refused:
-            self.write_guard.settle_external_write(
-                pending, performed=False, reason=f"youtube_refused: {type(exc).__name__}")
-
     def execute_publish(
         self,
         session: Session,
@@ -372,20 +346,15 @@ class YouTubePublishingEngine:
         total_bytes = len(video_bytes)
 
         privacy, publish_at = self.effective_visibility(manifest, operating_mode)
-        # The funded write whose provider call is under way; settled once it returns.
-        pending: GuardDecision | None = None
         try:
             # 3. Resumable Upload (if not already uploaded)
             youtube_video_id = attempt.youtube_video_id
             if not youtube_video_id:
                 # With a stored session the earlier upload's outcome is asked of YouTube
-                # below, so its still-held reservation may be continued.
-                upload_decision = self._authorize(
-                    CAPABILITY_UPLOAD, manifest, operating_mode,
-                    resuming=bool(attempt.upload_session_uri))
+                # below, so it is continued, never started again.
+                upload_decision = self._authorize(CAPABILITY_UPLOAD, manifest, operating_mode)
                 if not upload_decision.decision.may_call_provider:
                     return self._halt_for(session, attempt, upload_decision)
-                pending = upload_decision
                 # Step 3a: Create Upload Session
                 if not attempt.upload_session_uri:
                     update_publish_attempt(
@@ -465,8 +434,6 @@ class YouTubePublishingEngine:
                     raise YouTubeClientError("Upload completed but no video resource returned")
 
                 youtube_video_id = str(video_resource["id"])
-                # The video id is saved before the ledger is settled: a stop between the
-                # two leaves a held reservation, never a committed one P7 cannot resume.
                 update_publish_attempt(
                     session,
                     attempt.attempt_id,
@@ -476,8 +443,6 @@ class YouTubePublishingEngine:
                     updated_at=self._clock.now(),
                 )
                 session.commit()
-                self.write_guard.settle_external_write(upload_decision, performed=True)
-                pending = None
 
             # 4. Processing & Verification
             update_publish_attempt(
@@ -537,20 +502,14 @@ class YouTubePublishingEngine:
 
             # 5. Thumbnail upload (skipped when an earlier call set it; a write_receipts
             # entry reports it as performed_earlier). Setting the same image again is a
-            # harmless overwrite, so a held reservation of an unsettled call is resumed.
+            # harmless overwrite, so an unfinished earlier call is simply repeated.
             if not attempt.thumbnail_uploaded:
-                decision = self._authorize(CAPABILITY_THUMBNAIL, manifest, operating_mode,
-                                           resuming=True)
+                decision = self._authorize(CAPABILITY_THUMBNAIL, manifest, operating_mode)
                 if not decision.decision.may_call_provider:
                     return self._halt_for(session, attempt, decision)
                 thumb_bytes = self._media_bytes(thumbnail_data, "placeholder_thumbnail_bytes")
                 if thumb_bytes is None:
-                    if decision.reason != RESUMED_RESERVATION_REASON:
-                        self.write_guard.settle_external_write(
-                            decision, performed=False, reason="thumbnail_bytes_missing"
-                        )
                     return self._missing_media(session, attempt, "thumbnail")
-                pending = decision
                 update_publish_attempt(
                     session,
                     attempt.attempt_id,
@@ -568,17 +527,13 @@ class YouTubePublishingEngine:
                     updated_at=self._clock.now(),
                 )
                 session.commit()
-                self.write_guard.settle_external_write(decision, performed=True)
-                pending = None
 
             # 6. Playlist placement (if configured; skipped when an earlier call placed it)
             playlist_id = manifest.playlist_id
             if playlist_id and not attempt.youtube_playlist_item_id:
-                decision = self._authorize(CAPABILITY_PLAYLIST, manifest, operating_mode,
-                                           resuming=True)
+                decision = self._authorize(CAPABILITY_PLAYLIST, manifest, operating_mode)
                 if not decision.decision.may_call_provider:
                     return self._halt_for(session, attempt, decision)
-                pending = decision
                 update_publish_attempt(
                     session,
                     attempt.attempt_id,
@@ -587,10 +542,8 @@ class YouTubePublishingEngine:
                 )
                 session.commit()
 
-                item = None
-                if decision.reason == RESUMED_RESERVATION_REASON:
-                    # The earlier insert's response was lost: it may have been added.
-                    item = self.client.find_playlist_item(playlist_id, youtube_video_id)
+                # An earlier insert whose response was lost may have added it already.
+                item = self.client.find_playlist_item(playlist_id, youtube_video_id)
                 if item is None:
                     item = self.client.insert_playlist_item(playlist_id, youtube_video_id)
                 update_publish_attempt(
@@ -602,8 +555,6 @@ class YouTubePublishingEngine:
                     updated_at=self._clock.now(),
                 )
                 session.commit()
-                self.write_guard.settle_external_write(decision, performed=True)
-                pending = None
 
             # 7. Final State: Scheduled or Published
             final_state = PublishState.SCHEDULED if publish_at else PublishState.VERIFIED
@@ -668,7 +619,6 @@ class YouTubePublishingEngine:
             )
 
         except YouTubeAuthError as exc:
-            self._release_not_performed(session, attempt, pending, exc)
             logger.error("Publishing auth error: %s", exc)
             update_publish_attempt(
                 session,
@@ -683,7 +633,6 @@ class YouTubePublishingEngine:
             return PublishingEngineResult(attempt=updated_attempt or attempt, error=str(exc))
 
         except YouTubeQuotaExceededError as exc:
-            self._release_not_performed(session, attempt, pending, exc)
             logger.warning("Publishing quota exceeded: %s", exc)
             update_publish_attempt(
                 session,
@@ -698,7 +647,6 @@ class YouTubePublishingEngine:
             return PublishingEngineResult(attempt=updated_attempt or attempt, error=str(exc))
 
         except YouTubeTransientError as exc:
-            self._release_not_performed(session, attempt, pending, exc)
             logger.warning("Publishing transient failure: %s", exc)
             update_publish_attempt(
                 session,
@@ -715,7 +663,6 @@ class YouTubePublishingEngine:
 
         except Exception as exc:
             logger.exception("Unexpected error during YouTube publishing")
-            self._release_not_performed(session, attempt, pending, exc)
             update_publish_attempt(
                 session,
                 attempt.attempt_id,

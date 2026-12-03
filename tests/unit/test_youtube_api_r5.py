@@ -125,7 +125,7 @@ def test_a_real_publish_fetches_the_package_bytes_and_sees_a_grant_added_later(
     """The API route sends a real client the package's own video and thumbnail bytes
     (it sent none before), and reads the owner's grants on every publish: a grant written
     while the service runs (the dashboard's approval) gets past the authorization check
-    (here the next gate, the unconfigured budget ledger, refuses instead)."""
+    and the upload is performed."""
     fetched: list[str] = []
 
     def artifact_bytes(uri: str, checksum: str) -> bytes:
@@ -148,9 +148,11 @@ def test_a_real_publish_fetches_the_package_bytes_and_sees_a_grant_added_later(
                       '"granted_at": "2026-09-30T00:00:00+00:00", '
                       '"expires_at": "2026-10-02T00:00:00+00:00"}]', encoding="utf-8")
     after = _publish(client)
-    assert after.status_code == 409, after.text
-    assert after.json()["detail"]["message"] == (
-        "youtube.upload not performed: budget_ledger_unavailable")
+    assert after.status_code == 200, after.text
+    assert [(w["capability"], w["decision"], w["reason"])
+            for w in after.json()["external_writes"]] == [
+        ("youtube.upload", "execute", "authorized")]
+    assert after.json()["youtube_video_id"]
 
 
 def test_the_mock_analytics_source_is_deterministic_per_arm_and_labelled() -> None:

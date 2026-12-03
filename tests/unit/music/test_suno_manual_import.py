@@ -41,14 +41,11 @@ from music_factory.providers.suno_manual import (
 from music_factory.storage.artifacts import InMemoryArtifactStorage
 from music_factory.storage.repositories import list_generation_attempts
 from plm_contracts import CommercialUseEligibility, ExecutionPolicy, ProviderMode
-from plm_contracts.money import Money
 from plm_contracts.seams.c3 import TrackSpecPayload
 from plm_platform.clock import FixedClock
 from plm_platform.config import SERVICE_TOKEN_HEADER, load_settings
 from plm_platform.exceptions import load_hold_class_policy
 from plm_platform.execution import (
-    BudgetVerdict,
-    CostEstimate,
     ExecutionSettings,
     ExternalWriteGuard,
     WriteAuthorization,
@@ -96,37 +93,11 @@ def _wav(seconds: float = 1.0, tone: int = 1) -> bytes:
     return buffer.getvalue()
 
 
-@dataclass
-class FreeBudget:
-    """Funds every import at no cost; like the ledger, a held key is only replayed."""
-
-    reserved: list[tuple[str, str]] = field(default_factory=list)
-    committed: list[str] = field(default_factory=list)
-    released: list[str] = field(default_factory=list)
-    held: set[str] = field(default_factory=set)
-
-    def reserve(self, capability: str, idempotency_key: str,
-                cost_estimate: CostEstimate) -> BudgetVerdict:
-        if idempotency_key in self.held:
-            return BudgetVerdict(allowed=True, reason="reserved", replayed=True)
-        self.reserved.append((capability, idempotency_key))
-        self.held.add(idempotency_key)
-        return BudgetVerdict(allowed=True, reason="reserved")
-
-    def commit(self, capability: str, idempotency_key: str, *, actual: Money | None) -> None:
-        self.committed.append(idempotency_key)
-
-    def release(self, capability: str, idempotency_key: str, *, reason: str) -> None:
-        self.released.append(idempotency_key)
-        self.held.discard(idempotency_key)
-
-
-def _guard(budget: FreeBudget) -> ExternalWriteGuard:
+def _guard() -> ExternalWriteGuard:
     return ExternalWriteGuard(
         ExecutionSettings(policies={IMPORT_CAPABILITY: ExecutionPolicy.LIVE}),
         authorizations=[WriteAuthorization(IMPORT_CAPABILITY, granted_by="owner",
                                            granted_at=NOW)],
-        budget=budget,
     )
 
 
@@ -150,12 +121,12 @@ def _drop(inbox: Path, stem: str, *, tone: int, lyrics: bool = True) -> None:
         (inbox / f"{stem}.lyrics.txt").write_text("la la la\n", encoding="utf-8")
 
 
-def _execute(inbox: Path, budget: FreeBudget, session: Any, *,
+def _execute(inbox: Path, session: Any, *,
              tier: str | None = "pro") -> tuple[Any, Any]:
     spec = adapt_track_spec(_spec())
     plan, variants = plan_generation(spec, created_at=NOW)
     engine = GenerationEngine(clock=FixedClock(NOW), storage=InMemoryArtifactStorage(),
-                              write_guard=_guard(budget))
+                              write_guard=_guard())
     result = engine.execute_plan(session, plan=plan, variants=variants, spec=spec,
                                  provider_adapter=_adapter(inbox, tier=tier))
     return result, plan
@@ -165,12 +136,11 @@ def _execute(inbox: Path, budget: FreeBudget, session: Any, *,
 
 
 def test_an_empty_inbox_writes_the_prompt_sheet_and_attempts_nothing(tmp_path: Path) -> None:
-    budget = FreeBudget()
     with music_db_session() as session:
-        result, plan = _execute(tmp_path, budget, session)
+        result, plan = _execute(tmp_path, session)
         assert list_generation_attempts(session, plan.plan_id) == []
     assert result.status is PlanStatus.RUNNING
-    assert result.write_decisions == [] and budget.reserved == []
+    assert result.write_decisions == []
     stems = _stems(tmp_path)
     assert len(stems) == 2 and len(set(stems)) == 2
     assert all(stem.startswith("trk_manual_01-") for stem in stems)
@@ -184,9 +154,8 @@ def test_an_empty_inbox_writes_the_prompt_sheet_and_attempts_nothing(tmp_path: P
 
 @pytest.mark.parametrize("problem", ["one_missing", "not_wav", "same_audio", "no_lyrics"])
 def test_nothing_is_imported_until_every_song_is_usable(tmp_path: Path, problem: str) -> None:
-    budget = FreeBudget()
     with music_db_session() as session:
-        _execute(tmp_path, budget, session)  # writes the sheet
+        _execute(tmp_path, session)  # writes the sheet
         first, second = _stems(tmp_path)
         _drop(tmp_path, first, tone=1)
         if problem == "not_wav":
@@ -196,9 +165,9 @@ def test_nothing_is_imported_until_every_song_is_usable(tmp_path: Path, problem:
             _drop(tmp_path, second, tone=1)
         elif problem == "no_lyrics":
             _drop(tmp_path, second, tone=2, lyrics=False)
-        result, plan = _execute(tmp_path, budget, session)
+        result, plan = _execute(tmp_path, session)
         assert list_generation_attempts(session, plan.plan_id) == []
-    assert result.write_decisions == [] and budget.reserved == []
+    assert result.write_decisions == []
     expected = {
         "one_missing": f"{second}.wav is missing",
         "not_wav": f"{second}.wav is not a WAV file (download it as WAV)",
@@ -212,20 +181,17 @@ def test_nothing_is_imported_until_every_song_is_usable(tmp_path: Path, problem:
 
 
 def test_usable_files_import_as_suno_through_the_import_guard(tmp_path: Path) -> None:
-    budget = FreeBudget()
     with music_db_session() as session:
-        _execute(tmp_path, budget, session)
+        _execute(tmp_path, session)
         for tone, stem in enumerate(_stems(tmp_path), start=1):
             _drop(tmp_path, stem, tone=tone)
-        result, plan = _execute(tmp_path, budget, session)
+        result, plan = _execute(tmp_path, session)
         attempts = list_generation_attempts(session, plan.plan_id)
         events = [build_candidate_ready_event(session, c.candidate_id)
                   for c in result.candidates]
     assert result.status is PlanStatus.COMPLETED and result.awaiting_audio == []
     assert [(d.capability, d.decision.value) for d in result.write_decisions] == \
         [(IMPORT_CAPABILITY, "execute")] * 2
-    assert [c for c, _ in budget.reserved] == [IMPORT_CAPABILITY] * 2
-    assert len(budget.committed) == 2
     assert {(a.provider_id, a.model_id) for a in attempts} == {("suno", MANUAL_MODEL_ID)}
     assert {a.provider_job_id for a in attempts} == {
         f"manual:{art.sha256}" for art in result.artifacts}
@@ -247,15 +213,14 @@ class _CrashingTerms(SunoManualAdapter):
 
 
 def test_an_import_that_crashed_mid_way_is_imported_again(tmp_path: Path) -> None:
-    budget = FreeBudget()
     spec = adapt_track_spec(_spec())
     plan, variants = plan_generation(spec, created_at=NOW)
     engine = GenerationEngine(clock=FixedClock(NOW), storage=InMemoryArtifactStorage(),
-                              write_guard=_guard(budget))
+                              write_guard=_guard())
     settings = _adapter(tmp_path)._settings
     db = create_music_engine(static_pool=True)
     with music_session(db) as session:
-        _execute(tmp_path, budget, session)  # writes the sheet
+        _execute(tmp_path, session)  # writes the sheet
         for tone, stem in enumerate(_stems(tmp_path), start=1):
             _drop(tmp_path, stem, tone=tone)
         # Two crashes in a row: more than the one retry a variant is allowed.
@@ -271,27 +236,9 @@ def test_an_import_that_crashed_mid_way_is_imported_again(tmp_path: Path) -> Non
         attempts = list_generation_attempts(session, plan.plan_id)
     assert "provider_job_reconciliation_required" not in result.errors
     assert result.status is PlanStatus.COMPLETED and len(result.candidates) == 2
-    # A crash stores nothing and frees its keys: the import reruns under the same ids.
-    keys = sorted(a.attempt_id for a in attempts)
-    assert len(keys) == 2 and sorted(budget.committed) == keys
-    assert budget.released == [keys[0]] * 2  # each crash hit the first song
-
-
-def test_a_key_left_held_by_a_dead_run_is_skipped(tmp_path: Path) -> None:
-    budget = FreeBudget()
-    db = create_music_engine(static_pool=True)
-    with music_session(db) as session:
-        _execute(tmp_path, budget, session)  # writes the sheet
-        for tone, stem in enumerate(_stems(tmp_path), start=1):
-            _drop(tmp_path, stem, tone=tone)
-        plan, (dead, alive) = plan_generation(adapt_track_spec(_spec()), created_at=NOW)
-        # A run killed mid-import stored nothing but never settled its first key.
-        budget.held.add(f"gen_att_{plan.plan_id}_{dead.variant_code}_0")
-        result, _ = _execute(tmp_path, budget, session)
-        attempts = sorted(a.attempt_id for a in list_generation_attempts(session, plan.plan_id))
-    assert result.status is PlanStatus.COMPLETED and len(result.candidates) == 2
-    assert attempts == sorted([f"gen_att_{plan.plan_id}_{dead.variant_code}_1",
-                               f"gen_att_{plan.plan_id}_{alive.variant_code}_0"])
+    # A crash stores nothing: the import reruns under the same ids.
+    assert sorted(a.attempt_id for a in attempts) == sorted(
+        f"gen_att_{plan.plan_id}_{v.variant_code}_0" for v in variants)
 
 
 @pytest.mark.parametrize("tier", [None, "free"])
@@ -336,7 +283,7 @@ def test_api_waits_unrecorded_then_imports_under_the_same_key(
         session_factory=lambda: music_session(engine),
         settings=load_music_factory_settings(platform=platform, default_provider="suno_manual"),
         storage=MinioArtifactStorage(platform, client=FakeMinio()),  # type: ignore[arg-type]
-        write_guard=_guard(FreeBudget()), clock=FixedClock(NOW),
+        write_guard=_guard(), clock=FixedClock(NOW),
     )
     client = TestClient(app)
     keyed = {**HEADERS, "Idempotency-Key": "exec-manual"}
@@ -478,7 +425,7 @@ def test_a_run_picks_suno_or_flow_music_per_plan_on_a_manual_deployment(
             session_factory=lambda: music_session(engine),
             settings=load_music_factory_settings(platform=platform, default_provider=default),
             storage=MinioArtifactStorage(platform, client=FakeMinio()),  # type: ignore[arg-type]
-            write_guard=_guard(FreeBudget()), clock=FixedClock(NOW)))
+            write_guard=_guard(), clock=FixedClock(NOW)))
 
     client = client_for("flow_music_manual")
     plan = client.post("/music/plans", json=_spec(), headers=HEADERS).json()

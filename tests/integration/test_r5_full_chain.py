@@ -46,7 +46,7 @@ containers.
    and P2 refuses 28-day-old evidence as ``MARKET_STALE``. The day-28 observations are
    dated in the future of the wall clock; P1 ignores an observation until its instant.
 5. Awaiting the results lets the test server skip the timer. ``evaluate_outcome``
-   (P9 ingests P8's C7 record, P7's analytics, P8's statements, FX and ledger costs, then
+   (P9 ingests P8's C7 record, P7's analytics, P8's statements, FX and write costs, then
    measures), ``dispatch_reward`` (P9's outbox to P2) and ``learn`` (``POST /ar/update``,
    then the second ``POST /ar/cycles``) run at ``workflow.now()``.
 
@@ -85,12 +85,6 @@ A missing seam field blocks                    ``tests/contract/test_c1_market_t
                                                fact``, ``test_c4_music_to_qa.py::test_p5_
                                                refuses_an_event_missing_any_required_fact``
                                                (and C5-C8 alike in ``tests/contract``)
-Budget exhaustion stops the run                ``tests/integration/pipeline/test_gate_r3_
-                                               workflow.py::test_exhausted_budget_holds_
-                                               the_run_and_never_calls_the_paid_activity``,
-                                               ``test_r5_workflow_supply_and_budget.py::
-                                               test_a_top_up_refused_by_budget_holds_and_
-                                               reserves_each_write_once``
 A hard stop is not overridable                 ``test_gate_r3_workflow.py::test_hard_stop_
                                                refuses_a_generic_approve_and_proceeds_only_
                                                on_external_evidence``; dashboard path:
@@ -149,7 +143,6 @@ from market_intelligence.storage.models import queries as market_queries
 from plm_platform.config import SERVICE_TOKEN_HEADER, Settings
 from plm_platform.db import database_url
 from plm_platform.exceptions import ExceptionQueue
-from plm_platform.ledger import BudgetLedger
 from plm_platform.migration_safety import is_disposable_migration_target
 from plm_platform.pipeline.activities import PlatformOperations, build_activities
 from plm_platform.pipeline.client import pipeline_workflow_id
@@ -386,8 +379,7 @@ async def _drive(settings: Settings, factory: sessionmaker[Session], token: str,
             by_arm[a]["directive_id"])) for a in (strong, weak)]
 
         # 3. The pipeline, real HTTP activities, in the time-skipping server.
-        platform = PlatformOperations(factory, queue=ExceptionQueue(),
-                                      ledger=BudgetLedger(factory, currency="USD"))
+        platform = PlatformOperations(factory, queue=ExceptionQueue())
         worker = Worker(env.client, task_queue=TASK_QUEUE, workflows=[PipelineWorkflow],
                         activities=build_activities(_steps(token), platform),
                         max_concurrent_activities=8)

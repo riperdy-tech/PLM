@@ -4,7 +4,7 @@ PLM's state lives in three places, none of which can be rebuilt from git:
 
 | What | Where | Holds |
 | --- | --- | --- |
-| Postgres cluster | compose volume `pgdata` | every phase's schema, the budget ledger, the exception queue, Temporal's databases |
+| Postgres cluster | compose volume `pgdata` | every phase's schema, the exception queue, Temporal's databases |
 | MinIO | compose volume `miniodata` | songs, video masters, thumbnails, P6 packages |
 | `data\` state files | the main checkout | write grants, Studio notes, pipeline config, reviewer list |
 

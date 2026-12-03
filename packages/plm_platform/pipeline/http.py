@@ -424,7 +424,7 @@ class HttpPhaseSteps(ReleaseSteps, OutcomeSteps):
             outputs={"plan_ids": plans, "candidate_ids": candidates,
                      "candidates_by_package": by_package, "external_writes": receipts},
             provider_ids=provider_ids,
-            cost=None,  # P4 reports provider credits, not money; the ledger holds the spend
+            cost=None,  # P4 reports provider credits, not money
         )
 
     # -- qa: P4's C4 event per candidate, evaluated by P5 from the artifact store (R4) -----

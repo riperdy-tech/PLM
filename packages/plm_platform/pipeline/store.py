@@ -38,11 +38,12 @@ from typing import Any, Final
 
 import sqlalchemy as sa
 from plm_contracts.money import LEDGER_QUANTUM
+from sqlalchemy.engine import Dialect
 from sqlalchemy.orm import Session
+from sqlalchemy.types import TypeDecorator
 
 from ..clock import require_aware
 from ..db import PLATFORM_SCHEMA
-from ..ledger import _LedgerAmount
 from ..temporal import ValidationFailure
 from .states import IllegalTransitionError, PipelineState, check_transition
 from .types import MoneyAmount, TransitionAck, TransitionRecord
@@ -61,6 +62,33 @@ __all__ = [
 
 RUN_ID_KEY: Final[str] = "temporal_run_id"
 """``outputs_json`` key naming the Temporal run that wrote a transition."""
+
+class _ExactAmount(TypeDecorator[Decimal]):
+    """An exact money amount: ``Numeric(20, 6)``, or a decimal string on SQLite.
+
+    SQLite's NUMERIC affinity stores a binary float, which cannot hold most cent values;
+    a string round-trips exactly. No SQL arithmetic is done on amounts.
+    """
+
+    impl = sa.Numeric(20, 6, asdecimal=True)
+    cache_ok = True
+
+    def load_dialect_impl(self, dialect: Dialect) -> sa.types.TypeEngine[Any]:
+        if dialect.name == "sqlite":
+            return dialect.type_descriptor(sa.String(40))
+        return dialect.type_descriptor(sa.Numeric(20, 6, asdecimal=True))
+
+    def process_bind_param(self, value: Decimal | None, dialect: Dialect) -> Any:
+        if value is None:
+            return None
+        quantized = Decimal(value).quantize(LEDGER_QUANTUM, rounding=ROUND_HALF_EVEN)
+        return str(quantized) if dialect.name == "sqlite" else quantized
+
+    def process_result_value(self, value: Any, dialect: Dialect) -> Decimal | None:
+        if value is None:
+            return None
+        return Decimal(str(value)).quantize(LEDGER_QUANTUM, rounding=ROUND_HALF_EVEN)
+
 
 PIPELINE_METADATA: Final = sa.MetaData(schema=PLATFORM_SCHEMA)
 
@@ -101,7 +129,7 @@ pipeline_transitions = sa.Table(
     sa.Column("started_at", sa.DateTime(timezone=True), nullable=True),
     sa.Column("occurred_at", sa.DateTime(timezone=True), nullable=False),
     sa.Column("provider_ids_json", sa.JSON(), nullable=False),
-    sa.Column("cost_amount", _LedgerAmount(), nullable=True),
+    sa.Column("cost_amount", _ExactAmount(), nullable=True),
     sa.Column("cost_currency", sa.String(3), nullable=True),
     sa.Column("cost_basis", sa.String(32), nullable=True),
     sa.Column("inputs_json", sa.JSON(), nullable=False),

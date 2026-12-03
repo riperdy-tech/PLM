@@ -122,8 +122,8 @@ class StepResult:
     provider_ids: dict[str, str] = field(default_factory=dict)
     cost: MoneyAmount | None = None
     cost_basis: str | None = None
-    """How the phase knows ``cost``: ``provider_reported`` or ``reserved_estimate`` (the
-    ledger entry its write guard committed). ``None`` with a cost means provider-reported."""
+    """How the phase knows ``cost``, e.g. ``provider_reported``. ``None`` with a cost
+    means provider-reported."""
     attempt: int = 1
     """The Temporal attempt that produced this result (stamped by the activity adapter)."""
 
@@ -182,13 +182,13 @@ class WriteCostsRequest:
 
 @dataclass(frozen=True, slots=True)
 class WriteCost:
-    """What one external write cost, from the ledger (ADR-0033).
+    """What one external write cost (ADR-0046: every external write PLM makes is free).
 
-    ``status``: ``committed`` (``actual`` is the spend, ``basis`` how it is known),
-    ``simulated`` (a mock provider: nothing left the process, ``actual`` is zero in the
-    ledger currency with basis ``simulated_no_spend``), ``not_performed`` (the guard
-    denied it or recorded intent only), or ``reserved`` / ``released`` / ``missing`` /
-    ``unreported``, for which the cost is not known and ``actual`` is ``None``.
+    ``status``: ``committed`` (an executed write: ``actual`` is zero, basis
+    ``free_external_write``), ``simulated`` (a mock provider: nothing left the process,
+    ``actual`` is zero with basis ``simulated_no_spend``), ``not_performed`` (the guard
+    denied it or recorded intent only), or ``unreported`` (no guard receipt), for which
+    the cost is not known and ``actual`` is ``None``.
     """
 
     capability: str

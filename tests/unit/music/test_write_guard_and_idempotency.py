@@ -2,17 +2,14 @@
 
 In-process: the engine and the FastAPI routes over SQLite, with counting provider fakes.
 Proves that a real (non-mock) provider is never called unless the guard answers
-``EXECUTE`` (live policy, an authorization and a budget reservation), that a funded call
-is settled against the reservation, that the mock provider simulates without budget, that
-re-executing a plan never pays twice, and that ``Idempotency-Key`` replays plan / execute
-/ export. It does not prove a real provider's behaviour (R6) or the persisted ledger
-(``tests/integration/test_ledger_postgres.py`` covers that).
+``EXECUTE`` (live policy and a valid authorization), that the mock provider simulates,
+that re-executing a plan never pays twice, and that ``Idempotency-Key`` replays plan /
+execute / export. It does not prove a real provider's behaviour (R6).
 """
 
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
@@ -46,21 +43,16 @@ from music_factory.storage.repositories import (
     list_generation_attempts,
 )
 from plm_contracts import ExecutionPolicy, ProviderMode
-from plm_contracts.money import Money
 from plm_contracts.seams.c3 import TrackSpecPayload
 from plm_platform.clock import FixedClock
 from plm_platform.config import SERVICE_TOKEN_HEADER, load_settings
 from plm_platform.execution import (
-    BudgetVerdict,
-    CostEstimate,
     ExecutionSettings,
     ExternalWriteGuard,
     WriteAuthorization,
 )
-from plm_platform.ledger import BudgetLedger, PersistentBudgetGate
 
 from tests.support.music_db import create_music_engine, music_db_session, music_session
-from tests.support.ops_db import create_ops_engine, ops_session_factory
 from tests.support.seams import lineage_fields, track_spec_fields
 
 NOW = datetime(2026, 10, 15, 12, 0, tzinfo=UTC)
@@ -86,7 +78,7 @@ def _spec(track_spec_id: str = "trk_guard_01", **overrides: Any) -> dict[str, An
     )
     if "provider_policy" not in overrides:
         # CountingRealProvider and the paid ElevenLabs stub are explicitly authorized
-        # by this fixture so the tests can isolate budget/guard refusals.
+        # by this fixture so the tests can isolate guard refusals.
         fields["provider_policy"] = {
             "allowed_providers": ["mock", "real_fake", "elevenlabs"],
         }
@@ -131,36 +123,10 @@ class CountingMockProvider(MockMusicProvider):
         return super().generate(request)
 
 
-@dataclass
-class RecordingBudget:
-    """A budget gate that funds every write and records what was settled."""
-
-    allow: bool = True
-    reserved: list[str] = field(default_factory=list)
-    committed: list[tuple[str, Money | None]] = field(default_factory=list)
-    released: list[tuple[str, str]] = field(default_factory=list)
-
-    def reserve(self, capability: str, idempotency_key: str,
-                cost_estimate: CostEstimate) -> BudgetVerdict:
-        assert capability == GENERATE_CAPABILITY
-        assert cost_estimate is None  # P4 knows credits, not money: the rate card prices it
-        if not self.allow:
-            return BudgetVerdict(allowed=False, reason="exhausted")
-        self.reserved.append(idempotency_key)
-        return BudgetVerdict(allowed=True, reason="reserved")
-
-    def commit(self, capability: str, idempotency_key: str, *, actual: Money | None) -> None:
-        self.committed.append((idempotency_key, actual))
-
-    def release(self, capability: str, idempotency_key: str, *, reason: str) -> None:
-        self.released.append((idempotency_key, reason))
-
-
-def _live_guard(budget: Any = None) -> ExternalWriteGuard:
+def _live_guard() -> ExternalWriteGuard:
     return ExternalWriteGuard(
         ExecutionSettings(policies={GENERATE_CAPABILITY: ExecutionPolicy.LIVE}),
         authorizations=[WriteAuthorization(GENERATE_CAPABILITY, granted_by="op", granted_at=NOW)],
-        budget=budget,
     )
 
 
@@ -186,8 +152,7 @@ def test_real_provider_allowlist_and_mock_simulation_are_separate(
 ) -> None:
     """P3 may restrict providers independently of global execution permission."""
     provider = CountingRealProvider() if provider_kind == "real" else CountingMockProvider()
-    budget = RecordingBudget()
-    guard = _live_guard(budget)
+    guard = _live_guard()
     spec = adapt_track_spec(_spec(provider_policy={"allowed_providers": ["other_provider"]}))
     plan, variants = plan_generation(spec, created_at=NOW)
     engine = GenerationEngine(
@@ -213,19 +178,6 @@ def test_real_provider_allowlist_and_mock_simulation_are_separate(
         assert len(attempts) == len(result.candidates) == provider.calls == 2
         assert {attempt.provider_id for attempt in attempts} == {"mock"}
         assert {d.reason for d in guard.decisions} == {"mock_provider"}
-    assert budget.reserved == []
-
-
-def test_live_without_budget_never_calls_the_provider() -> None:
-    """Proves LIVE policy plus an authorization is not enough: with no budget ledger the
-    guard denies (``budget_ledger_unavailable``), the provider is never called, nothing is
-    recorded as attempted, and the plan stops FAILED with the reason code."""
-    provider = CountingRealProvider()
-    result, attempts, stored = _run(_live_guard(), provider)
-    assert provider.calls == 0
-    assert result.stopped_reason == "budget_ledger_unavailable"
-    assert result.status is PlanStatus.FAILED and stored.status is PlanStatus.FAILED
-    assert attempts == [] and result.candidates == []
 
 
 @pytest.mark.parametrize(("field", "reason"), [
@@ -233,8 +185,7 @@ def test_live_without_budget_never_calls_the_provider() -> None:
     ("credit_limit", "plan_credit_budget_exhausted"),
 ])
 def test_zero_plan_limits_restrict_real_provider(field: str, reason: str) -> None:
-    budget = RecordingBudget()
-    guard = _live_guard(budget)
+    guard = _live_guard()
     provider = CountingRealProvider()
     spec = adapt_track_spec(_spec())
     plan, variants = plan_generation(spec, created_at=NOW)
@@ -247,7 +198,7 @@ def test_zero_plan_limits_restrict_real_provider(field: str, reason: str) -> Non
             session, plan=plan, variants=variants, spec=spec, provider_adapter=provider,
         )
         assert list_generation_attempts(session, plan.plan_id) == []
-    assert provider.calls == 0 and budget.reserved == []
+    assert provider.calls == 0
     assert result.stopped_reason == reason and result.status is PlanStatus.FAILED
     assert [decision.reason for decision in guard.decisions] == [reason]
 
@@ -275,8 +226,7 @@ def test_prior_real_credit_exhaustion_or_unknown_usage_blocks_next_paid_call(
             return result
 
     provider = OptionalReceiptProvider()
-    budget = RecordingBudget()
-    guard = _live_guard(budget)
+    guard = _live_guard()
     spec = adapt_track_spec(_spec())
     plan, variants = plan_generation(spec, created_at=NOW)
     plan = plan.model_copy(update={"credit_limit": credit_limit})
@@ -304,8 +254,6 @@ def test_prior_real_credit_exhaustion_or_unknown_usage_blocks_next_paid_call(
         assert replay.stopped_reason == reason
         assert len(list_generation_attempts(session, plan.plan_id)) == 1
     assert provider.calls == 1
-    assert len(budget.reserved) == len(budget.committed) == 1
-    assert budget.released == []
     assert [d.reason for d in guard.decisions] == ["authorized", reason, reason]
 
 
@@ -313,12 +261,11 @@ def test_prior_real_credit_exhaustion_or_unknown_usage_blocks_next_paid_call(
     (ExternalWriteGuard(), "policy_dry_run"),
     (ExternalWriteGuard(ExecutionSettings(policies={GENERATE_CAPABILITY: ExecutionPolicy.LIVE})),
      "no_authorization"),
-    (_live_guard(RecordingBudget(allow=False)), "exhausted"),
 ])
 def test_every_other_refusal_also_stops_before_the_call(guard: ExternalWriteGuard,
                                                         reason: str) -> None:
-    """Proves dry-run, a missing authorization and an exhausted budget each stop the plan
-    before a real provider is called, with the guard's reason code."""
+    """Proves dry-run and a missing authorization each stop the plan before a real
+    provider is called, with the guard's reason code."""
     provider = CountingRealProvider()
     result, attempts, _ = _run(guard, provider)
     assert provider.calls == 0
@@ -326,31 +273,18 @@ def test_every_other_refusal_also_stops_before_the_call(guard: ExternalWriteGuar
     assert attempts == []
 
 
-def test_a_funded_call_is_reserved_under_the_attempt_id_and_committed() -> None:
-    """Proves an EXECUTE decision reserves per attempt id and commits after the call (at the
-    reserved estimate: the provider reports credits, not money)."""
-    budget = RecordingBudget()
+def test_an_authorized_live_call_executes_under_the_attempt_id() -> None:
+    """Proves live policy plus a valid authorization is EXECUTE, keyed per attempt id."""
     provider = CountingRealProvider()
-    result, attempts, _ = _run(_live_guard(budget), provider)
+    guard = _live_guard()
+    result, attempts, _ = _run(guard, provider)
     assert result.stopped_reason is None and len(result.candidates) == 2
     assert provider.calls == 2
-    assert budget.reserved == [a.attempt_id for a in attempts]
-    assert budget.committed == [(a.attempt_id, None) for a in attempts]
-    assert budget.released == []
+    assert [(d.decision.value, d.reason, d.idempotency_key) for d in guard.decisions] == \
+        [("execute", "authorized", a.attempt_id) for a in attempts]
 
 
-def test_a_provider_refusal_before_a_job_releases_the_reservation() -> None:
-    """Proves a call the provider refused without creating a job is released, not spent."""
-    budget = RecordingBudget()
-    provider = CountingRealProvider(fail_before_job=True)
-    _run(_live_guard(budget), provider)
-    assert provider.calls >= 1
-    assert budget.committed == []
-    assert [key for key, _ in budget.released] == budget.reserved
-    assert {reason for _, reason in budget.released} == {"provider_confirmed_unsubmitted"}
-
-
-def test_live_failure_without_job_id_or_no_charge_proof_holds_reservation() -> None:
+def test_live_failure_without_job_id_or_no_charge_proof_blocks_replay() -> None:
     """A missing job ID after submission is not a confirmed free refusal."""
     class AmbiguousNoJob(CountingRealProvider):
         def generate(self, request: GenerationRequest) -> GenerationResponse:
@@ -365,8 +299,7 @@ def test_live_failure_without_job_id_or_no_charge_proof_holds_reservation() -> N
     plan, variants = plan_generation(spec, created_at=NOW)
     engine = create_music_engine(static_pool=True)
     try:
-        budget = RecordingBudget()
-        guard = _live_guard(budget)
+        guard = _live_guard()
         with music_session(engine) as session:
             first = GenerationEngine(
                 clock=FixedClock(NOW), storage=InMemoryArtifactStorage(),
@@ -382,11 +315,8 @@ def test_live_failure_without_job_id_or_no_charge_proof_holds_reservation() -> N
         assert first.status is PlanStatus.FAILED
         assert "provider_job_reconciliation_required" in first.errors
         assert provider.calls == 1
-        assert len(budget.reserved) == 1
-        assert budget.committed == [] and budget.released == []
 
-        fresh_budget = RecordingBudget()
-        fresh_guard = _live_guard(fresh_budget)
+        fresh_guard = _live_guard()
         with music_session(engine) as session:
             replay = GenerationEngine(
                 clock=FixedClock(NOW), storage=InMemoryArtifactStorage(),
@@ -399,7 +329,7 @@ def test_live_failure_without_job_id_or_no_charge_proof_holds_reservation() -> N
             session.rollback()
         assert "provider_job_reconciliation_required" in replay.errors
         assert provider.calls == 1
-        assert fresh_budget.reserved == [] and fresh_guard.decisions == []
+        assert fresh_guard.decisions == []
     finally:
         engine.dispose()
 
@@ -422,69 +352,6 @@ def test_no_charge_confirmation_rejects_contradictory_provider_evidence(
         })
 
 
-def test_ambiguous_no_job_response_keeps_persisted_ops_reservation() -> None:
-    """The durable ledger must not refund a failed response lacking a receipt."""
-    class UnknownReceiptProvider(CountingRealProvider):
-        def generate(self, request: GenerationRequest) -> GenerationResponse:
-            self.calls += 1
-            return GenerationResponse(
-                provider_job_id="", status=AttemptStatus.FAILED,
-                error_message="no provider receipt after submission",
-            )
-
-    ops_engine = create_ops_engine()
-    music_engine = create_music_engine(static_pool=True)
-    try:
-        ledger = BudgetLedger(ops_session_factory(ops_engine), currency="USD")
-        month_start = datetime(2026, 10, 1, tzinfo=UTC)
-        ledger.set_ceiling(
-            limit=Money.of("3", "USD"), period_start=month_start,
-            period_end=datetime(2026, 11, 1, tzinfo=UTC),
-            set_by="unit-test", now=NOW,
-        )
-        ledger.set_rate(
-            capability=GENERATE_CAPABILITY, cost=Money.of("1", "USD"),
-            effective_from=month_start, set_by="unit-test", now=NOW,
-        )
-        provider = UnknownReceiptProvider()
-        spec = adapt_track_spec(_spec())
-        plan, variants = plan_generation(spec, created_at=NOW)
-        with music_session(music_engine) as session:
-            first = GenerationEngine(
-                clock=FixedClock(NOW), storage=InMemoryArtifactStorage(),
-                write_guard=_live_guard(
-                    PersistentBudgetGate(ledger, clock=FixedClock(NOW))
-                ),
-            ).execute_plan(
-                session, plan=plan, variants=variants, spec=spec,
-                provider_adapter=provider,
-            )
-            session.commit()
-        assert first.status is PlanStatus.FAILED
-        assert len(ledger.entries()) == 1
-        assert ledger.entries()[0].status.value == "reserved"
-
-        with music_session(music_engine) as session:
-            replay = GenerationEngine(
-                clock=FixedClock(NOW), storage=InMemoryArtifactStorage(),
-                write_guard=_live_guard(
-                    PersistentBudgetGate(ledger, clock=FixedClock(NOW))
-                ),
-            ).execute_plan(
-                session, plan=plan, variants=variants, spec=spec,
-                provider_adapter=provider,
-            )
-            session.rollback()
-        assert replay.status is PlanStatus.FAILED
-        assert "provider_job_reconciliation_required" in replay.errors
-        assert provider.calls == 1
-        assert len(ledger.entries()) == 1
-        assert ledger.entries()[0].status.value == "reserved"
-    finally:
-        music_engine.dispose()
-        ops_engine.dispose()
-
-
 def test_failed_live_job_refuses_automatic_retry() -> None:
     """A provider job ID on a failed call requires reconciliation."""
     class FailedWithJob(CountingRealProvider):
@@ -496,13 +363,12 @@ def test_failed_live_job_refuses_automatic_retry() -> None:
                 error_message="outcome uncertain",
             )
 
-    budget = RecordingBudget()
     provider = FailedWithJob()
     spec = adapt_track_spec(_spec())
     plan, variants = plan_generation(spec, created_at=NOW)
     engine = GenerationEngine(
         clock=FixedClock(NOW), storage=InMemoryArtifactStorage(),
-        write_guard=_live_guard(budget),
+        write_guard=_live_guard(),
     )
     with music_db_session() as session:
         first = engine.execute_plan(
@@ -520,8 +386,6 @@ def test_failed_live_job_refuses_automatic_retry() -> None:
     assert "provider_job_reconciliation_required" in replay.errors
     assert first.stopped_reason is None
     assert provider.calls == 1
-    assert len(budget.reserved) == len(budget.committed) == 1
-    assert budget.released == []
 
 
 @pytest.mark.parametrize("missing_job_id", ["", "   "])
@@ -539,11 +403,10 @@ def test_paid_success_with_audio_but_no_job_receipt_cannot_export_or_rebill(
     plan, variants = plan_generation(spec, created_at=NOW)
     db = create_music_engine(static_pool=True)
     try:
-        initial_budget = RecordingBudget()
         with music_session(db) as session:
             first = GenerationEngine(
                 clock=FixedClock(NOW), storage=InMemoryArtifactStorage(),
-                write_guard=_live_guard(initial_budget),
+                write_guard=_live_guard(),
             ).execute_plan(
                 session, plan=plan, variants=variants, spec=spec,
                 provider_adapter=provider,
@@ -559,12 +422,9 @@ def test_paid_success_with_audio_but_no_job_receipt_cannot_export_or_rebill(
         assert first.rights_snapshots == []
         assert "provider_job_reconciliation_required" in first.errors
         assert provider.calls == 1
-        assert len(initial_budget.reserved) == len(initial_budget.committed) == 1
-        assert initial_budget.released == []
 
-        later_budget = RecordingBudget()
         with music_session(db) as session:
-            later_guard = _live_guard(later_budget)
+            later_guard = _live_guard()
             replay = GenerationEngine(
                 clock=FixedClock(NOW), storage=InMemoryArtifactStorage(),
                 write_guard=later_guard,
@@ -577,7 +437,7 @@ def test_paid_success_with_audio_but_no_job_receipt_cannot_export_or_rebill(
         assert replay.status is PlanStatus.FAILED
         assert "provider_job_reconciliation_required" in replay.errors
         assert provider.calls == 1
-        assert later_budget.reserved == [] and later_guard.decisions == []
+        assert later_guard.decisions == []
     finally:
         db.dispose()
 
@@ -601,11 +461,10 @@ def test_paid_success_without_audio_cannot_be_rebilled_after_restart(
     plan, variants = plan_generation(spec, created_at=NOW)
     engine = create_music_engine(static_pool=True)
     try:
-        first_budget = RecordingBudget()
         with music_session(engine) as session:
             first = GenerationEngine(
                 clock=FixedClock(NOW), storage=InMemoryArtifactStorage(),
-                write_guard=_live_guard(first_budget),
+                write_guard=_live_guard(),
             ).execute_plan(
                 session, plan=plan, variants=variants, spec=spec,
                 provider_adapter=provider,
@@ -619,14 +478,10 @@ def test_paid_success_without_audio_cannot_be_rebilled_after_restart(
         assert first.status is PlanStatus.FAILED
         assert "provider_job_reconciliation_required" in first.errors
         assert provider.calls == 1
-        assert len(first_budget.reserved) == len(first_budget.committed) == 1
-        assert first_budget.released == []
 
-        # Fresh guard, fresh session, and a globally permissive new budget:
-        # persisted attempt evidence, not in-memory ledger state, stops replay.
-        replay_budget = RecordingBudget()
+        # Fresh guard and fresh session: persisted attempt evidence stops replay.
         with music_session(engine) as session:
-            replay_guard = _live_guard(replay_budget)
+            replay_guard = _live_guard()
             replay = GenerationEngine(
                 clock=FixedClock(NOW), storage=InMemoryArtifactStorage(),
                 write_guard=replay_guard,
@@ -639,7 +494,6 @@ def test_paid_success_without_audio_cannot_be_rebilled_after_restart(
         assert replay.status is PlanStatus.FAILED
         assert "provider_job_reconciliation_required" in replay.errors
         assert provider.calls == 1
-        assert replay_budget.reserved == []
         assert replay_guard.decisions == []
     finally:
         engine.dispose()
@@ -662,7 +516,6 @@ def test_failed_attempt_with_charge_evidence_and_no_job_id_blocks_paid_replay(
 ) -> None:
     """An empty provider ID cannot erase a recorded charge or legacy uncertainty."""
     provider = CountingRealProvider()
-    budget = RecordingBudget()
     spec = adapt_track_spec(_spec())
     plan, variants = plan_generation(spec, created_at=NOW)
     with music_db_session() as session:
@@ -681,7 +534,7 @@ def test_failed_attempt_with_charge_evidence_and_no_job_id_blocks_paid_replay(
             started_at=NOW, submitted_at=NOW, completed_at=NOW,
             **charge_evidence,
         ))
-        guard = _live_guard(budget)
+        guard = _live_guard()
         result = GenerationEngine(
             clock=FixedClock(NOW), storage=InMemoryArtifactStorage(),
             write_guard=guard,
@@ -692,7 +545,7 @@ def test_failed_attempt_with_charge_evidence_and_no_job_id_blocks_paid_replay(
         assert len(list_generation_attempts(session, plan.plan_id)) == 1
     assert result.status is PlanStatus.FAILED
     assert "provider_job_reconciliation_required" in result.errors
-    assert provider.calls == 0 and budget.reserved == [] and guard.decisions == []
+    assert provider.calls == 0 and guard.decisions == []
 
 
 @pytest.mark.parametrize("legacy_job_id", ["", "   "])
@@ -741,8 +594,7 @@ def test_historical_success_candidate_without_provider_job_id_requires_reconcili
             ))
             session.commit()
 
-        budget = RecordingBudget()
-        guard = _live_guard(budget)
+        guard = _live_guard()
         with music_session(db) as session:
             replay = GenerationEngine(
                 clock=FixedClock(NOW), storage=InMemoryArtifactStorage(),
@@ -757,72 +609,9 @@ def test_historical_success_candidate_without_provider_job_id_requires_reconcili
         assert replay.status is PlanStatus.FAILED
         assert "provider_job_reconciliation_required" in replay.errors
         assert provider.calls == 0
-        assert budget.reserved == [] and guard.decisions == []
+        assert guard.decisions == []
     finally:
         db.dispose()
-
-
-def test_unknown_real_submission_is_not_replayed_after_music_transaction_rolls_back() -> None:
-    """The independent ops reservation prevents another paid call after a crash."""
-    class AmbiguousRealProvider(CountingRealProvider):
-        def generate(self, request: GenerationRequest) -> GenerationResponse:
-            self.calls += 1
-            raise RuntimeError("transport failed after possible provider acceptance")
-
-    ops_engine = create_ops_engine()
-    try:
-        ledger = BudgetLedger(ops_session_factory(ops_engine), currency="USD")
-        month_start = datetime(2026, 10, 1, tzinfo=UTC)
-        ledger.set_ceiling(
-            limit=Money.of("3", "USD"), period_start=month_start,
-            period_end=datetime(2026, 11, 1, tzinfo=UTC),
-            set_by="unit-test", now=NOW,
-        )
-        ledger.set_rate(
-            capability=GENERATE_CAPABILITY, cost=Money.of("1", "USD"),
-            effective_from=month_start, set_by="unit-test", now=NOW,
-        )
-        spec = adapt_track_spec(_spec())
-        plan, variants = plan_generation(spec, created_at=NOW)
-        provider = AmbiguousRealProvider()
-        guard = _live_guard(PersistentBudgetGate(ledger, clock=FixedClock(NOW)))
-
-        with (
-            pytest.raises(RuntimeError, match="transport failed"),
-            music_db_session() as session,
-        ):
-            GenerationEngine(
-                clock=FixedClock(NOW), storage=InMemoryArtifactStorage(),
-                write_guard=guard,
-            ).execute_plan(
-                session, plan=plan, variants=variants, spec=spec,
-                provider_adapter=provider,
-            )
-        assert provider.calls == 1
-        assert len(ledger.entries()) == 1
-        assert ledger.entries()[0].status.value == "reserved"
-
-        # Simulate a process restart: the music transaction disappeared, but
-        # the ops reservation survived. The original deterministic attempt ID
-        # now replays the same reservation rather than creating a new charge.
-        with music_db_session() as session:
-            replay = GenerationEngine(
-                clock=FixedClock(NOW), storage=InMemoryArtifactStorage(),
-                write_guard=_live_guard(
-                    PersistentBudgetGate(ledger, clock=FixedClock(NOW))
-                ),
-            ).execute_plan(
-                session, plan=plan, variants=variants, spec=spec,
-                provider_adapter=provider,
-            )
-            assert list_generation_attempts(session, plan.plan_id) == []
-        assert replay.status is PlanStatus.FAILED
-        assert replay.stopped_reason == "budget_reservation_replayed"
-        assert provider.calls == 1
-        assert len(ledger.entries()) == 1
-        assert ledger.entries()[0].status.value == "reserved"
-    finally:
-        ops_engine.dispose()
 
 
 @pytest.mark.parametrize(("status", "provider_job_id"), [
@@ -837,13 +626,12 @@ def test_live_attempt_with_unreconciled_outcome_needs_reconciliation(
     status: AttemptStatus, provider_job_id: str,
 ) -> None:
     """No persisted job ID is not proof that a paid submission was never accepted."""
-    budget = RecordingBudget()
     provider = CountingRealProvider()
     spec = adapt_track_spec(_spec())
     plan, variants = plan_generation(spec, created_at=NOW)
     engine = GenerationEngine(
         clock=FixedClock(NOW), storage=InMemoryArtifactStorage(),
-        write_guard=_live_guard(budget),
+        write_guard=_live_guard(),
     )
     with music_db_session() as session:
         insert_generation_plan(session, plan)
@@ -878,7 +666,6 @@ def test_live_attempt_with_unreconciled_outcome_needs_reconciliation(
     assert "provider_job_reconciliation_required" in result.errors
     assert "provider_job_reconciliation_required" in replay.errors
     assert provider.calls == 0
-    assert budget.reserved == []
     assert engine.write_guard.decisions == []
 
 
@@ -905,9 +692,8 @@ def test_committed_submitted_attempt_without_job_id_blocks_new_paid_call() -> No
             session.commit()
 
         # Simulate another process loading the durable music data with a
-        # newly constructed guard that otherwise funds all paid calls.
-        budget = RecordingBudget()
-        guard = _live_guard(budget)
+        # newly constructed guard that otherwise authorizes all paid calls.
+        guard = _live_guard()
         with music_session(engine) as session:
             result = GenerationEngine(
                 clock=FixedClock(NOW), storage=InMemoryArtifactStorage(),
@@ -922,14 +708,15 @@ def test_committed_submitted_attempt_without_job_id_blocks_new_paid_call() -> No
         assert result.status is PlanStatus.FAILED
         assert "provider_job_reconciliation_required" in result.errors
         assert provider.calls == 0
-        assert budget.reserved == [] and guard.decisions == []
+        assert guard.decisions == []
     finally:
         engine.dispose()
 
 
-def test_the_mock_provider_simulates_without_budget_even_under_live_policy() -> None:
-    """Proves a ``ProviderMode.MOCK`` provider needs no budget: the guard answers SIMULATE."""
-    guard = _live_guard()  # LIVE, authorized, but NoBudgetLedger
+def test_the_mock_provider_simulates_even_under_live_policy() -> None:
+    """Proves a ``ProviderMode.MOCK`` provider is never a paid write: the guard answers
+    SIMULATE."""
+    guard = _live_guard()
     provider = CountingMockProvider()
     result, _, _ = _run(guard, provider)
     assert provider.calls == 2 and len(result.candidates) == 2
@@ -938,12 +725,11 @@ def test_the_mock_provider_simulates_without_budget_even_under_live_policy() -> 
 
 def test_re_executing_a_plan_never_pays_twice() -> None:
     """Proves a second run of a completed plan reuses its candidates and calls nothing."""
-    budget = RecordingBudget()
     provider = CountingRealProvider()
     spec = adapt_track_spec(_spec())
     plan, variants = plan_generation(spec, created_at=NOW)
     engine = GenerationEngine(clock=FixedClock(NOW), storage=InMemoryArtifactStorage(),
-                              write_guard=_live_guard(budget))
+                              write_guard=_live_guard())
     with music_db_session() as session:
         first = engine.execute_plan(session, plan=plan, variants=variants, spec=spec,
                                     provider_adapter=provider)
@@ -952,18 +738,16 @@ def test_re_executing_a_plan_never_pays_twice() -> None:
     assert provider.calls == 2
     assert [c.candidate_id for c in second.candidates] == \
         [c.candidate_id for c in first.candidates]
-    assert len(budget.reserved) == 2
 
 
 def test_engine_refuses_stale_plan_budget_and_variant_before_real_write() -> None:
     """A direct engine caller cannot swap a persisted budget or creative treatment."""
     provider = CountingRealProvider()
-    budget = RecordingBudget()
     spec = adapt_track_spec(_spec())
     plan, variants = plan_generation(spec, created_at=NOW)
     engine = GenerationEngine(
         clock=FixedClock(NOW), storage=InMemoryArtifactStorage(),
-        write_guard=_live_guard(budget),
+        write_guard=_live_guard(),
     )
     with music_db_session() as session:
         insert_generation_plan(session, plan)
@@ -1005,7 +789,7 @@ def test_engine_refuses_stale_plan_budget_and_variant_before_real_write() -> Non
         assert stored_plan is not None
         assert stored_plan.status is PlanStatus.PLANNED
         assert list_generation_attempts(session, plan.plan_id) == []
-    assert provider.calls == 0 and budget.reserved == []
+    assert provider.calls == 0
 
 
 # -- the HTTP surface --------------------------------------------------------------------
@@ -1035,7 +819,7 @@ def test_api_rejects_disallowed_real_provider_with_guard_reason(
         raise AssertionError("disallowed real provider must never be called")
 
     monkeypatch.setattr(ElevenLabsAdapter, "generate", unreachable)
-    client = _client(default_provider="elevenlabs", guard=_live_guard(RecordingBudget()))
+    client = _client(default_provider="elevenlabs", guard=_live_guard())
     spec = _spec(provider_policy={"allowed_providers": ["mock"]})
     plan = client.post("/music/plans", json=spec, headers=HEADERS)
     assert plan.status_code == 200
@@ -1051,7 +835,7 @@ def test_api_rejects_disallowed_real_provider_with_guard_reason(
     assert persisted.json()["plan"]["status"] == "failed"
 
 
-def test_api_refuses_an_unfunded_real_call_with_409_and_never_calls(
+def test_api_refuses_an_unauthorized_real_call_with_409_and_never_calls(
         monkeypatch: pytest.MonkeyPatch) -> None:
     """Proves the API maps a guard refusal to 409 in the platform convention shared with
     P7/P8 (``external_write_<decision>``, "music.generate not performed: <reason>"), and
@@ -1060,16 +844,18 @@ def test_api_refuses_an_unfunded_real_call_with_409_and_never_calls(
         raise AssertionError("the real provider must not be called")
 
     monkeypatch.setattr(ElevenLabsAdapter, "generate", unreachable)
-    client = _client(default_provider="elevenlabs", guard=_live_guard())
+    unauthorized = ExternalWriteGuard(
+        ExecutionSettings(policies={GENERATE_CAPABILITY: ExecutionPolicy.LIVE}))
+    client = _client(default_provider="elevenlabs", guard=unauthorized)
     plan = client.post("/music/plans", json=_spec(), headers=HEADERS).json()
     resp = client.post(f"/music/plans/{plan['plan_id']}/execute", json=_spec(), headers=HEADERS)
     assert resp.status_code == 409
     detail = resp.json()["detail"]
     assert detail["code"] == "external_write_deny"
-    assert detail["message"] == "music.generate not performed: budget_ledger_unavailable"
-    assert detail["reason"] == "budget_ledger_unavailable"
+    assert detail["message"] == "music.generate not performed: no_authorization"
+    assert detail["reason"] == "no_authorization"
     assert detail["decision"] == "deny"
-    assert [w["reason"] for w in detail["external_writes"]] == ["budget_ledger_unavailable"]
+    assert [w["reason"] for w in detail["external_writes"]] == ["no_authorization"]
     stored =client.get(f"/music/plans/{plan['plan_id']}", headers=HEADERS).json()
     assert stored["plan"]["status"] == "failed"
 
@@ -1091,13 +877,14 @@ def test_real_music_mode_needs_an_owner_inbox_and_never_automated_suno() -> None
 
 @pytest.mark.parametrize(("granted", "reason"), [
     (False, "no_authorization"),
-    (True, "budget_ledger_unavailable"),
+    (True, "authorization_expired"),
 ])
 def test_service_guard_reads_the_owner_grants_file(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Any, granted: bool, reason: str,
 ) -> None:
     """Without an injected guard the service loads ``PLM_WRITE_AUTHORIZATIONS_FILE``: a grant
-    moves the refusal from the missing authorization on to the (absent) budget ledger."""
+    in the file (here already expired) moves the refusal from the missing authorization on
+    to its expiry."""
     def unreachable(self: ElevenLabsAdapter, request: GenerationRequest) -> GenerationResponse:
         raise AssertionError("the real provider must not be called")
 
@@ -1105,7 +892,7 @@ def test_service_guard_reads_the_owner_grants_file(
     grants = tmp_path / "grants.json"
     grants.write_text(json.dumps([{
         "capability": "music.generate", "granted_by": "owner",
-        "granted_at": "2026-10-15T00:00:00+00:00", "expires_at": "2026-10-16T00:00:00+00:00",
+        "granted_at": "2026-10-15T00:00:00+00:00", "expires_at": "2026-10-15T06:00:00+00:00",
     }] if granted else []), encoding="utf-8")
     monkeypatch.setenv("PLM_WRITE_AUTHORIZATIONS_FILE", str(grants))
 

@@ -70,7 +70,6 @@ x-plm-env: &plm-env
   PLM_MEDIA_RENDER_PROFILE: ${PLM_MEDIA_RENDER_PROFILE:-}
   PLM_THUMBNAIL_ART_INBOX: ${PLM_THUMBNAIL_ART_INBOX:-}
   PLM_ARCHIVE_DIR: ${PLM_ARCHIVE_DIR:-}
-  PLM_BUDGET_LEDGER_CURRENCY: ${PLM_BUDGET_LEDGER_CURRENCY:-}
 
 x-plm-app: &plm-app
   build:
@@ -84,9 +83,6 @@ x-plm-app: &plm-app
     # P2 asks P1 for opportunities; inside the network that is the compose service.
     PLM_SERVICE_URL__MARKET: http://api-market:8081
     # R5 development configuration (files in the bind-mounted repo; override on the host).
-    # The ledger currency lets the pipeline read the run's write costs and the phases'
-    # guards fund live writes; mock providers are simulated and never reserve.
-    PLM_BUDGET_LEDGER_CURRENCY: ${PLM_BUDGET_LEDGER_CURRENCY:-USD}
     # Channel, release metadata, FX rates and the learning cycle for the pipeline worker.
     PLM_PIPELINE_CONFIG_FILE: ${PLM_PIPELINE_CONFIG_FILE:-/app/config/dev/pipeline.json}
     # Who may clear a pipeline hold ({"actor": ["role", ...]}) is
@@ -254,10 +250,9 @@ services:
 
   # R3-R5: the PART XIV pipeline workflow (one run per P2 directive) on the `pipeline`
   # task queue. Every step calls the phase APIs over HTTP (base URLs default to the api-*
-  # service names; override with PLM_SERVICE_URL__<PHASE>) with PLM_SERVICE_TOKEN. The
-  # pipeline reserves no budget: each phase's write guard is the one reservation, and a
-  # guard refusal holds the run. The run's costs are read from the ledger named by
-  # PLM_BUDGET_LEDGER_CURRENCY; channel, release metadata, FX rates and the learning
+  # service names; override with PLM_SERVICE_URL__<PHASE>) with PLM_SERVICE_TOKEN. Each
+  # phase's write guard decides its external writes, and a guard refusal holds the run.
+  # Channel, release metadata, FX rates and the learning
   # cycle come from PLM_PIPELINE_CONFIG_FILE (a missing section makes its step refuse).
   # Reviewers come from PLM_PIPELINE_REVIEWERS_FILE (unset: nobody can resume a
   # reviewable hold).

@@ -18,7 +18,6 @@ from plm_platform.execution import (
     validate_integrations,
 )
 from plm_platform.health import health_router
-from plm_platform.ledger import budget_gate_for
 from plm_platform.testing.mock_outcomes import mock_outcome_model_from_env
 
 from ..engine import DistributionEngine
@@ -42,9 +41,7 @@ def create_app(
 
     Fails at boot when the configured distributor provider mode has no implementation
     (only the mock exists today, unless an engine with a real client is injected).
-    The write guard's budget gate is the persisted ledger when
-    ``PLM_BUDGET_LEDGER_CURRENCY`` is configured, else ``NoBudgetLedger`` (every live
-    write refused). An injected ``engine`` keeps its own guard.
+    An injected ``engine`` keeps its own guard.
 
     The statement source is ``statements`` when injected. Otherwise, for a mock
     distributor and ``statements_from_env``, it is the mock source over the outcome model
@@ -91,7 +88,6 @@ def create_app(
         ),
         write_guard=ExternalWriteGuard(
             execution_settings,
-            budget=budget_gate_for(execution_settings, session_factory, clock=service_clock),
         ),
         statements=statements,
     )
