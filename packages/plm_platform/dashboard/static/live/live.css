@@ -93,6 +93,11 @@ input, select, textarea {
   background: rgba(255, 255, 255, 0.04); color: var(--text); border: 1px solid var(--border);
   border-radius: 8px; padding: 6px 8px; font: inherit;
 }
+/* The open dropdown list is drawn by the browser: give it the dark page colours, or the
+   light option text lands on a white list and cannot be read. */
+select { color-scheme: dark; }
+option { background: #0f1626; color: var(--text); }
+option:disabled { color: var(--muted); }
 .btn { background: rgba(139, 92, 246, 0.2); color: var(--text); border: 1px solid var(--violet); border-radius: 8px; padding: 6px 12px; cursor: pointer; font: inherit; }
 .btn-danger { background: rgba(239, 68, 68, 0.15); border-color: var(--rose); }
 .btn-ok { background: rgba(16, 185, 129, 0.15); border-color: var(--emerald); }
