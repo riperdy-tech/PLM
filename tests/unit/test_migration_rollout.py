@@ -71,3 +71,9 @@ def test_an_applied_backup_cannot_be_applied_again(
     (tmp_path / GOOD_ID / "applied.json").write_text("{}", encoding="utf-8")
     with pytest.raises(RuntimeError, match="already applied"):
         rollout.apply(GOOD_ID, _now, _say)
+
+
+def test_the_tables_a_revision_drops_are_declared_for_the_clone_check() -> None:
+    assert rollout._dropped("0044c_song_audio_features", "0045_drop_cost_ledger") == {
+        '"ops"."budget_entries"', '"ops"."budget_ceilings"', '"ops"."budget_rates"'}
+    assert rollout._dropped("0044b_video_performance", "0044c_song_audio_features") == set()

@@ -23,6 +23,10 @@ depends_on = None
 SCHEMA = "ops"
 AMOUNT = sa.Numeric(20, 6)
 
+DROPS = ('"ops"."budget_entries"', '"ops"."budget_ceilings"', '"ops"."budget_rates"')
+"""The tables this revision drops (``plm_platform.migration_rollout`` checks they are gone
+instead of checking their rows are unchanged)."""
+
 
 def upgrade() -> None:
     op.drop_index("ix_budget_entries_status", table_name="budget_entries", schema=SCHEMA)

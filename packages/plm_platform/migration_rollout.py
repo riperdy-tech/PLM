@@ -9,7 +9,9 @@ in ``plm-postgres-1`` on loopback 5432 is eligible; never staging or production.
 Prepare takes a full host-side ``pg_dump`` of the local ``plm`` database, restores it
 into a new isolated PostgreSQL 16 container, checks the restore matches the source table
 by table, and upgrades the clone from the database's current revision to the head: every
-pre-existing column of every table must hash the same after the upgrade. Apply refuses
+pre-existing column of every table must hash the same after the upgrade, except the
+tables a revision on the way declares it drops (module attribute ``DROPS``, e.g.
+``0045_drop_cost_ledger``), which must be gone. Apply refuses
 unless the retained backup is intact, the source still matches the backed-up baseline and
 the head is the one the clone was upgraded to; it upgrades in one transaction through the
 approved in-process Alembic connection (``migrations/env.py``) and checks the result
@@ -165,12 +167,39 @@ def _snapshot(
     return {"revisions": revisions, "tables": tables}
 
 
-def _changed(before: dict[str, Any], settings: Settings) -> list[str]:
-    """Tables whose pre-existing columns no longer hold the same rows."""
-    columns = {name: entry["columns"] for name, entry in before["tables"].items()}
-    now = _snapshot(settings, columns)["tables"]
-    return [name for name, entry in before["tables"].items()
-            if name != VERSION_TABLE and now[name] != entry]
+def _dropped(start: str, head: str) -> frozenset[str]:
+    """The tables (``"schema"."table"``) the revisions after ``start`` up to ``head``
+    declare they drop, in their module attribute ``DROPS``."""
+    script = ScriptDirectory.from_config(_config())
+    names: set[str] = set()
+    for revision in script.iterate_revisions(head, start):
+        if revision.revision != start:
+            names.update(getattr(revision.module, "DROPS", ()))
+    return frozenset(names)
+
+
+def _changed(before: dict[str, Any], settings: Settings,
+             dropped: frozenset[str] = frozenset()) -> list[str]:
+    """Tables whose pre-existing columns no longer hold the same rows; a declared
+    dropped table counts as changed while it still exists."""
+    kept = {name: entry["columns"] for name, entry in before["tables"].items()
+            if name not in dropped}
+    now = _snapshot(settings, kept)["tables"]
+    changed = [name for name, entry in before["tables"].items()
+               if name != VERSION_TABLE and name not in dropped and now[name] != entry]
+    still_there = dropped & _table_names(settings) if dropped else frozenset()
+    return changed + sorted(still_there)
+
+
+def _table_names(settings: Settings) -> set[str]:
+    engine = build_engine(settings)
+    try:
+        with engine.connect() as conn:
+            return {f'"{schema}"."{table}"' for schema, table in conn.execute(text(
+                "SELECT table_schema, table_name FROM information_schema.tables "
+                "WHERE table_type = 'BASE TABLE'"))}
+    finally:
+        engine.dispose()
 
 
 def _sha256(path: Path) -> str:
@@ -389,7 +418,7 @@ def _verify_clone(
             raise RuntimeError("isolated restored backup differs from source baseline")
         say("clone_restore: every table matches the source")
         _clone_upgrade(isolated, start, head)
-        if changed := _changed(before, isolated):
+        if changed := _changed(before, isolated, _dropped(start, head)):
             raise RuntimeError(f"isolated upgrade changed pre-existing data: {changed}")
         after = _snapshot(isolated)
         _clone_upgrade(isolated, head, head)
@@ -483,7 +512,8 @@ def apply(identifier: str, now: Now, say: Say) -> dict[str, Any]:
     finally:
         engine.dispose()
     observed = _snapshot(settings)
-    if observed != record["upgraded_clone_snapshot"] or _changed(before, settings):
+    if (observed != record["upgraded_clone_snapshot"]
+            or _changed(before, settings, _dropped(start, head))):
         raise RuntimeError("post-upgrade shared DB differs from verified upgraded clone")
     _save_json_once(folder / "post_upgrade_snapshot.json", observed)
     _save_json_once(folder / "applied.json", {
