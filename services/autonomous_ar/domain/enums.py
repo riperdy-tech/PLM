@@ -97,6 +97,9 @@ class ReasonCode(StrEnum):
     SUBGENRE_MEMORY_RELAXED = "SUBGENRE_MEMORY_RELAXED"  # only recent sub-styles were left
     # Review 2026-11-26: only cooling arms had the owner's sub-style; they were kept.
     OWNER_SUBGENRE_COOLDOWN_RELAXED = "OWNER_SUBGENRE_COOLDOWN_RELAXED"
+    # Owner 2026-12-04: P2's pick weighs each sub-style's YouTube results.
+    CHANNEL_PERFORMANCE_APPLIED = "CHANNEL_PERFORMANCE_APPLIED"
+    SUBGENRE_DOUBLE_DOWN = "SUBGENRE_DOUBLE_DOWN"  # recent, but its last video earned double_down
 
 
 class OverrideAction(StrEnum):

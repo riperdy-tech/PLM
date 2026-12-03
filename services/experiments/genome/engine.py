@@ -34,13 +34,16 @@ from __future__ import annotations
 
 import hashlib
 import json
+import random
 import re
 from collections.abc import Mapping
+from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
 from plm_contracts import AllocationType
+from plm_platform.channel_performance import ChannelPerformance, thompson_pick
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from ..domain.enums import EnergyLevel, VocalGender, VocalMode
@@ -59,6 +62,7 @@ __all__ = [
     "CreativeLatitudeEnvelope",
     "GenomeEngine",
     "GenreTemplate",
+    "SubgenrePerformance",
     "TemplateLibrary",
     "TemplateLibraryError",
     "TemplateNotFoundError",
@@ -156,6 +160,14 @@ def choose_fresh(listed: tuple[str, ...], seed: str, recent: tuple[str, ...]) ->
         return max(listed, key=recent.index)
     digest = hashlib.sha256(seed.encode("utf-8")).digest()
     return unused[int.from_bytes(digest[:4], "big") % len(unused)]
+
+
+@dataclass(frozen=True, slots=True)
+class SubgenrePerformance:
+    """The channel's results per sub-style and how many latest videos count as recent."""
+
+    scores: ChannelPerformance
+    window: int = 3
 
 
 class GenreTemplate(BaseModel):
@@ -436,17 +448,30 @@ class TemplateLibrary:
         return tuple(sorted(self._subgenres.get(genre, {})))
 
     def choose_subgenre(self, genre: str, directive_id: str,
-                        recent: tuple[str, ...] = ()) -> str | None:
+                        recent: tuple[str, ...] = (),
+                        performance: SubgenrePerformance | None = None) -> str | None:
         """A sub-style for a brief that names none (or an unlisted one); ``None`` when
         ``genre`` lists no sub-styles.
 
-        ``recent`` is the genre's sub-styles, newest video first. A sub-style absent from it
-        is preferred; when every one appears, the one used longest ago is taken. A stable
-        hash of the directive id picks among the equally fresh ones.
+        ``recent`` is the genre's sub-styles, newest video first. Without ``performance``
+        (or before any video is measured): a sub-style absent from it is preferred; when
+        every one appears, the one used longest ago is taken. A stable hash of the
+        directive id picks among the equally fresh ones.
+
+        With ``performance`` (owner 2026-12-04: pick on what performs): the sub-styles
+        outside the last ``performance.window`` videos (a ``double_down`` one stays in)
+        compete by a Thompson draw on their YouTube results, seeded by the directive id
+        (:func:`plm_platform.channel_performance.thompson_pick`).
         """
         listed = self.subgenres(genre)
         if not listed:
             return None
+        if performance is not None and performance.scores.measured_videos:
+            blocked = set(recent[:performance.window]) - performance.scores.double_down
+            fresh = [s for s in listed if s not in blocked]
+            if fresh:
+                return thompson_pick(performance.scores, fresh,
+                                     random.Random(f"p3-subgenre:{directive_id}"))
         return choose_fresh(listed, directive_id, recent)
 
     def for_subgenre(self, genre: str, subgenre: str | None) -> GenreTemplate:
@@ -638,6 +663,7 @@ def _brief_subgenre(directive: AdaptedDirective) -> str | None:
 def brief_template(
     directive: AdaptedDirective, *, library: TemplateLibrary | None = None,
     recent_subgenres: tuple[str, ...] = (),
+    subgenre_performance: SubgenrePerformance | None = None,
 ) -> tuple[GenreTemplate, str | None]:
     """The brief's template: its sub-style's when the genre lists it, else the genre's.
 
@@ -650,7 +676,8 @@ def brief_template(
     subgenre = _brief_subgenre(directive)
     listed = lib.subgenres(genre)
     if listed and subgenre not in listed:
-        subgenre = lib.choose_subgenre(genre, directive.directive_id, recent_subgenres)
+        subgenre = lib.choose_subgenre(genre, directive.directive_id, recent_subgenres,
+                                       subgenre_performance)
     template = lib.for_subgenre(genre, subgenre)
     return template, brief_subgenre_note(directive, template.genome, library=lib)
 
@@ -704,6 +731,7 @@ def resolve_direction(
     library: TemplateLibrary | None = None, recent_subgenres: tuple[str, ...] = (),
     recent_visual_worlds: tuple[str, ...] = (),
     recent_packaging: Mapping[str, tuple[str, ...]] | None = None,
+    subgenre_performance: SubgenrePerformance | None = None,
 ) -> tuple[dict[str, str], str | None, tuple[str, ...]]:
     """The owner's video brief (the Studio's Start, plan §2.1) checked against the
     template and the recent rules: ``(honoured dimensions, honoured concept, notes)``.
@@ -716,7 +744,8 @@ def resolve_direction(
     if not direction:
         return {}, None, ()
     lib = library or default_template_library()
-    template = brief_template(directive, library=lib, recent_subgenres=recent_subgenres)[0]
+    template = brief_template(directive, library=lib, recent_subgenres=recent_subgenres,
+                              subgenre_performance=subgenre_performance)[0]
     honoured: dict[str, str] = {}
     notes: list[str] = []
     for dimension in DIRECTED_DIMENSIONS:
@@ -754,6 +783,7 @@ def build_genome_from_directive(
     recent_subgenres: tuple[str, ...] = (), recent_visual_worlds: tuple[str, ...] = (),
     recent_packaging: Mapping[str, tuple[str, ...]] | None = None,
     directed: Mapping[str, str] | None = None,
+    subgenre_performance: SubgenrePerformance | None = None,
 ) -> ContentGenome:
     """Build the base genome: the brief's template (:func:`brief_template`: the sub-style's,
     else the genre's), overridden where the brief is explicit.
@@ -764,7 +794,8 @@ def build_genome_from_directive(
     ``duration_bucket`` sets it to the bucket's declared range when that lies inside the
     policy; an open, unknown or out-of-policy one gets the policy range (ADR-0036 as
     amended 2026-10-31, recorded on the experiment). ``recent_subgenres`` (newest first)
-    steers the sub-style P3 picks when the brief names none. A brief that names no visual
+    steers the sub-style P3 picks when the brief names none, with
+    ``subgenre_performance`` (the channel's YouTube results per sub-style) when given. A brief that names no visual
     world keeps the template's unless it is in ``recent_visual_worlds`` (newest first);
     then a fresh one of the template's alternatives is taken (:func:`choose_fresh`), so
     consecutive videos do not share a visual world (growth spec, 2026-11-03).
@@ -780,7 +811,8 @@ def build_genome_from_directive(
     """
     lib = library or default_template_library()
     brief = directive.brief
-    template = brief_template(directive, library=lib, recent_subgenres=recent_subgenres)[0]
+    template = brief_template(directive, library=lib, recent_subgenres=recent_subgenres,
+                              subgenre_performance=subgenre_performance)[0]
     base = template.genome
 
     updates: dict[str, Any] = {}

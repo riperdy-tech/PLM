@@ -643,14 +643,27 @@ function startCard(s) {
   // Owner 2026-11-23: the length is typed in whole minutes; P3 plans 5 minutes either side.
   const [minMinutes, maxMinutes] = s.minutes_range || [20, 120];
   const keepLength = lengthSelect ? lengthSelect.value : '90';
+  // Owner 2026-12-04: the automatic pick weighs each style's YouTube results (watch
+  // minutes per 1,000 impressions vs the channel's median); each style says what it earned.
+  const perf = styles.performance || {};
+  const results = (id) => {
+    const p = (perf.styles || {})[id];
+    if (!p) return perf.measured_videos ? ' — no YouTube results yet' : '';
+    const word = p.ratio >= 1.15 ? 'above' : p.ratio <= 0.87 ? 'below' : 'near';
+    return ` — ${word} channel average (${p.ratio}x, ${p.videos} video${p.videos === 1 ? '' : 's'},`
+      + ` ${p.impressions} impressions)${p.double_down ? ', double down' : ''}`;
+  };
+  const autoLabel = perf.measured_videos
+    ? `Automatic: favour styles that did well on YouTube, skip the last ${s.style_memory || 3} videos' styles`
+    : `Automatic: skip the last ${s.style_memory || 3} videos' styles (no YouTube results yet)`;
   styleSelect = h('select', { 'data-keep': '1' },
-    h('option', { value: '' }, `Let P2 pick (avoids the last ${s.style_memory || 3} videos' styles)`),
+    h('option', { value: '' }, autoLabel),
     (styles.available || []).map((id) => {
       // P2 relaxes the cooldown for a style that is only cooling down (review #37).
       const until = (styles.cooling || {})[id];
       const note = id in (styles.cooling || {})
         ? ` (cooling down${until ? ` until ${new Date(until).toLocaleDateString()}` : ''})` : '';
-      return h('option', { value: id }, `${styleName(styles, id)}${note}`);
+      return h('option', { value: id }, `${styleName(styles, id)}${note}${results(id)}`);
     }));
   styleSelect.value = (styles.available || []).includes(keepStyle) ? keepStyle : '';
   lengthSelect = h('input', { type: 'number', min: minMinutes, max: maxMinutes, step: 1,

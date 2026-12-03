@@ -124,14 +124,15 @@ def build_router(
                     adapted, None if req.direction is None else req.direction.model_dump(),
                     recent_subgenres=history.subgenres,
                     recent_visual_worlds=history.visual_worlds,
-                    recent_packaging=history.packaging)
+                    recent_packaging=history.packaging,
+                    subgenre_performance=history.performance)
                 base_genome = build_genome_from_directive(
                     adapted,
                     recent_subgenres=history.subgenres,
                     recent_visual_worlds=history.visual_worlds,
                     # Manual supply designs the control only: rotate what it would hold.
                     recent_packaging=history.packaging if settings.manual_supply else None,
-                    directed=directed)
+                    directed=directed, subgenre_performance=history.performance)
                 exp = design_experiment(
                     adapted,
                     base_genome,

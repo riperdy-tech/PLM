@@ -17,6 +17,7 @@ from plm_platform.channel_memory import (
     load_channel_memory,
     recent_values,
 )
+from plm_platform.channel_performance import load_channel_performance
 from sqlalchemy.orm import Session
 
 from ..domain.enums import (
@@ -45,6 +46,7 @@ from ..domain.package import (
     TrackSpec,
     VisualSpec,
 )
+from ..genome.engine import SubgenrePerformance
 from .models import (
     content_genome_versions_table,
     content_genomes_table,
@@ -317,6 +319,9 @@ class DesignHistory:
     """The worlds of the last ``world`` videos (P6 refuses those)."""
     packaging: dict[str, tuple[str, ...]] = field(default_factory=dict)
     """Motion profile, thumbnail family and title archetype by genome dimension."""
+    performance: SubgenrePerformance | None = None
+    """The channel's YouTube results per sub-style (owner 2026-12-04), for the sub-style
+    P3 picks when the brief names none."""
 
 
 def design_history(session: Session, *, directive_id: str, genre: str,
@@ -325,16 +330,19 @@ def design_history(session: Session, *, directive_id: str, genre: str,
 
     The brand is the run's (P2's directive names none); the run's own row is left out.
     Session compilations (which P3 never designed) count with the world P6 drew."""
-    window = (windows or configured_windows()).world
-    rows = [r for r in load_channel_memory(
-        session, brand_id=brand_for_directive(session, directive_id), genre=genre)
-        if r.directive_id != directive_id]
+    resolved = windows or configured_windows()
+    window = resolved.world
+    brand = brand_for_directive(session, directive_id)
+    rows = [r for r in load_channel_memory(session, brand_id=brand, genre=genre)
+            if r.directive_id != directive_id]
+    scores = load_channel_performance(session, brand_id=brand or "", memory=rows)
     return DesignHistory(
         subgenres=recent_values(rows, "subgenre"),
         visual_worlds=recent_values(rows, "visual_world", window),
         packaging={"visual_motion_profile": recent_values(rows, "motion_profile"),
                    "thumbnail_family": recent_values(rows, "thumbnail_style"),
-                   "title_archetype": recent_values(rows, "title_type")})
+                   "title_archetype": recent_values(rows, "title_type")},
+        performance=SubgenrePerformance(scores=scores, window=resolved.subgenre))
 
 
 def recent_arrangements(session: Session, *, brand_id: str, subgenre: str | None,

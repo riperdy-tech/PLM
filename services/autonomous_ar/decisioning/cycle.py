@@ -22,6 +22,12 @@ from plm_platform.channel_memory import (
     load_channel_memory,
     recent_values,
 )
+from plm_platform.channel_performance import (
+    EMPTY,
+    ChannelPerformance,
+    load_channel_performance,
+    style_bonus,
+)
 from plm_platform.clock import stable_seed
 from plm_platform.decision_log import DecisionRecord, allocation_decision_key, record_decision
 
@@ -172,14 +178,19 @@ def _subgenre_of(arm: ContentArm | None) -> str | None:
 def _apply_subgenre_rules(session: Any, request: CycleRequest, arms: dict[str, ContentArm],
                           eligible_ids: set[str], activation: ChannelActivationState,
                           warnings: list[str], *, now: datetime,
-                          cooling: frozenset[str] = frozenset()) -> None:
+                          cooling: frozenset[str] = frozenset(),
+                          repeatable: frozenset[str] = frozenset()) -> None:
     """Narrow ``eligible_ids`` in place: to the owner's chosen sub-style, or else away
     from the sub-styles of the brand's latest videos (:func:`recent_channel_subgenres`)
     (kept when nothing else is eligible). Every narrowing is a cycle warning.
 
     ``cooling`` are arms only the cooldown kept out: when no other arm has the owner's
     sub-style they come back, with a warning, so the owner's choice never fails just
-    because the same style was chosen within the cooldown (review 2026-11-26)."""
+    because the same style was chosen within the cooldown (review 2026-11-26).
+
+    ``repeatable`` are sub-styles whose latest video earned the growth spec's
+    ``double_down`` verdict ("make 2-3 sibling videos"): they stay eligible even when
+    recent (:mod:`plm_platform.channel_performance`)."""
     if request.subgenre is not None:
         warnings.append(ReasonCode.OWNER_SUBGENRE_CHOICE.value)
         chosen = {a for a in eligible_ids if _subgenre_of(arms.get(a)) == request.subgenre}
@@ -194,6 +205,9 @@ def _apply_subgenre_rules(session: Any, request: CycleRequest, arms: dict[str, C
         return
     recent = recent_channel_subgenres(session, brand_id=request.brand_id, now=now)
     recent.update(s for s in request.avoid_subgenres if s)
+    if recent & repeatable:
+        warnings.append(ReasonCode.SUBGENRE_DOUBLE_DOWN.value)
+        recent -= repeatable
     if not recent:
         return
     fresh = {a for a in eligible_ids if _subgenre_of(arms.get(a)) not in recent}
@@ -379,8 +393,14 @@ def _run_cycle(session: Any, request: CycleRequest, *, settings: ARSettings,
         selection_recency[arm_id] = decayed_exposure(
             repositories.load_exposure_score(session, arm_id), last, now=now,
             half_life_days=policy.fatigue.decay_half_life_days)
+    # Owner 2026-12-04: when P2 picks, YouTube's own results for each sub-style weigh in
+    # (watch minutes per 1,000 impressions vs the channel's median).
+    performance: ChannelPerformance = EMPTY
+    if request.subgenre is None and activation is ChannelActivationState.AUTONOMOUS:
+        performance = load_channel_performance(session, brand_id=request.brand_id, now=now)
     _apply_subgenre_rules(session, request, arms, eligible_ids, activation, warnings, now=now,
-                          cooling=frozenset(cooling & set(arms)))
+                          cooling=frozenset(cooling & set(arms)),
+                          repeatable=performance.double_down)
     snapshot_arms = tuple(arm for arm in market.arms if arm.arm_id in eligible_ids)
     regime_shift = False
     for arm in snapshot_arms:
@@ -403,13 +423,22 @@ def _run_cycle(session: Any, request: CycleRequest, *, settings: ARSettings,
     snapshot_ids = {arm.arm_id: repositories.insert_feature_snapshot(
         session, brand_id=request.brand_id, arm=arm, captured_at=market.as_of,
         feature_version=settings.feature_version) for arm in snapshot_arms}
-    # 9 — sample posterior reward (seeded); 10/11 — constraints and budget by the walk
+    # 9 — sample posterior reward (seeded); 10/11 — constraints and budget by the walk.
+    # The sub-style draws use their own stream, so the arms' Thompson draws are unchanged.
+    bonus: dict[str, float] = {}
+    if performance.measured_videos:
+        warnings.append(ReasonCode.CHANNEL_PERFORMANCE_APPLIED.value)
+        by_style = style_bonus(
+            performance, (s for arm in snapshot_arms if (s := _subgenre_of(arm))),
+            random.Random(stable_seed("p2-style-performance", seed)))
+        bonus = {arm.arm_id: by_style[s] for arm in snapshot_arms
+                 if (s := _subgenre_of(arm)) in by_style}
     prepared = prepare_cycle(arms=snapshot_arms, posteriors=posteriors, policy=policy,
                              settings=settings, model=resolved_model,
                              rng=random.Random(seed),
                              selection_recency=selection_recency,
                              min_components=policy.min_measured_components,
-                             warnings=warnings)
+                             warnings=warnings, bonus=bonus)
     baselines = repositories.load_baselines(session, brand_id=request.brand_id)
     portfolio = build_portfolio(prepared, policy=policy, slot_count=request.slot_count,
                                 quota=quota, arms=arms, states=states, baselines=baselines)

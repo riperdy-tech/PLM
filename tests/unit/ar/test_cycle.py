@@ -570,6 +570,60 @@ def test_sub_styles_the_studio_names_as_recent_are_avoided_too() -> None:
         assert ReasonCode.SUBGENRE_RECENTLY_USED.value in result.warnings
 
 
+def _performance(**styles: tuple[float, int, str]) -> object:
+    """Channel results per sub-style: (watch minutes per 1,000 impressions, impressions,
+    verdict), against three neutral videos with no sub-style."""
+    from plm_platform.channel_performance import MeasuredVideo, score_styles
+
+    videos = [MeasuredVideo(f"n{i}", None, "ok", 20, 1000, 250.0) for i in range(3)]
+    videos += [MeasuredVideo(f"v-{name}", name, verdict, 10, impressions, wti)
+               for name, (wti, impressions, verdict) in styles.items()]
+    return score_styles(videos)
+
+
+def _picks(monkeypatch: pytest.MonkeyPatch, performance: object, *, cycles: int = 24,
+           **request: object) -> list[str | None]:
+    import autonomous_ar.decisioning.cycle as cycle_module
+
+    monkeypatch.setattr(cycle_module, "load_channel_performance",
+                        lambda *_a, **_k: performance)
+    picked = []
+    for index in range(cycles):  # a fresh channel each time: no cooldown carries over
+        with ar_session(create_ar_engine()) as session:
+            _seed_policy(session)
+            at = NOW + timedelta(minutes=index)
+            result = run_allocation_cycle(
+                session, _request(slot_count=1, activation_state=AUTONOMOUS, as_of=at,
+                                  **request),
+                settings=SETTINGS, market=_snapshot(*FOCUS_ARMS), now=at)
+            picked.append(_picked_subgenre(result))
+            if performance.measured_videos:  # type: ignore[attr-defined]
+                assert ReasonCode.CHANNEL_PERFORMANCE_APPLIED.value in result.warnings
+    return picked
+
+
+def test_youtube_results_per_sub_style_steer_p2s_pick(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Owner 2026-12-04: when P2 picks, a sub-style whose videos earned far more watch
+    minutes per impression is picked more often, one that earned far less less often."""
+    from plm_platform.channel_performance import EMPTY
+
+    plain = _picks(monkeypatch, EMPTY)
+    steered = _picks(monkeypatch, _performance(
+        deep_work_chillstep=(2500.0, 20000, "ok"), future_garage_focus=(25.0, 20000, "ok")))
+    assert steered.count("deep_work_chillstep") > plain.count("deep_work_chillstep")
+    assert steered.count("future_garage_focus") < plain.count("future_garage_focus")
+
+
+def test_a_double_down_sub_style_is_not_avoided_as_recent(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """The growth spec's double_down ("make 2-3 sibling videos") outranks the recent-styles
+    rule for that sub-style only."""
+    picked = _picks(monkeypatch, _performance(minimal_pulse=(900.0, 3000, "double_down")),
+                    cycles=6, avoid_subgenres=("future_garage_focus", "minimal_pulse"))
+    assert "future_garage_focus" not in picked
+    assert "minimal_pulse" in picked
+
+
 def test_only_the_owners_length_choice_reaches_the_brief() -> None:
     """Studio Start with a length (owner 2026-11-10): the brief carries it. An arm's own
     bucket (from P1 title words) never does, so a run without a choice gets P3's default."""

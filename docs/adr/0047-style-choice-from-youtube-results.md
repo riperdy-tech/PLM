@@ -1,0 +1,60 @@
+# ADR-0047: The automatic style choice follows YouTube results
+
+- Status: accepted (owner, 2026-12-04)
+- Related: ADR-0045 (growth spec, the daily decision rules), ADR-0044 (identity),
+  variety plan 2026-11-28 (finding 11, step 1.2)
+
+## Context
+
+The owner asked whether "Let P2 pick" was right and whether "avoid the last 3 videos'
+styles" was the best the system could do. A trace of the code (2026-12-04) found:
+
+- P2 picks a P1 arm by a Thompson draw per arm. Its only learning input is P9's
+  `normalized_reward` at the 28-day horizon, and `ar.ar_reward_observation` had **no
+  row**: the four runs that reached LEARN were the 2026-10-18 gate runs, whose results
+  never reached the live P2, and the first live video's 28 days end on 2026-12-15. Live
+  arm posteriors are the P1 priors (means 0.39-0.75, draw spread about 0.28), so the pick
+  was mostly chance among styles not used by the last 3 videos.
+- 21 of the brand's 47 selectable arms name no sub-style. For those P3 chose the style
+  by rotation (never-used first, a hash among equals), with no result data.
+- The variety plan's finding 11 ("performance reaches almost nothing") was only half
+  closed: step 1.2 stored CTR, view duration and the spec's verdicts per video and day
+  (`analytics.video_verdicts_daily`), but nothing fed them back into the style choice.
+
+## Decision
+
+`plm_platform.channel_performance` scores each sub-style from the newest verdict row of
+every measured video (3 days or older), using the growth spec's measure, **watch minutes
+per 1,000 impressions** (1,000 x CTR x average view minutes):
+
+- each video's `ln(wti / channel median)`, weighted by `impressions / (impressions + 500)`,
+  into a normal-normal posterior per sub-style (prior mean 0, variance 0.25; per-video
+  variance 0.5). A video seen 56 times moves its style far less than one seen 1,300 times;
+  a style never made keeps the wide prior, which is the exploration;
+- **P2**, when it picks: one seeded draw per sub-style (its own stream, the arm draws are
+  unchanged), adding `0.15 x clamp(draw, -1, 1)` to each arm of that style
+  (`CHANNEL_PERFORMANCE_APPLIED`);
+- **P3**, for an arm that names no style: a Thompson draw among the styles outside the
+  last `PLM_MEMORY_SUBGENRE_WINDOW` (3) videos, seeded by the directive. Without any
+  measured video the old rotation stays;
+- the spec's `double_down` verdict ("make 2-3 sibling videos") on a style's newest video
+  exempts that style from the recent-styles rule (`SUBGENRE_DOUBLE_DOWN`);
+- the Studio's Start menu says "Automatic: favour styles that did well on YouTube, skip
+  the last 3 videos' styles" and shows each style's result against the channel average.
+
+P2's own 28-day reward is unchanged and adds to this once it arrives (first due
+2026-12-15).
+
+## Limits
+
+- On 2026-12-04 three styles had results, one video each. Against the channel median of
+  266 watch minutes per 1,000 impressions (8 measured videos), their scores after the
+  impression weighting were downtempo_synth 0.82x (1,305 impressions), ambient_breakbeat
+  0.58x (816, 5 days old) and restrained_retro_future 1.08x (56 impressions; raw 5.3x).
+  Four measured videos predate the pipeline and set only the median. The scores are weak
+  until more videos are measured.
+- The measure is per impression: a video YouTube barely showed (`starved`) can score
+  high. The impression weight limits that; the spec's advice for `starved` is to rotate
+  the series or scenario, not the style.
+- The constants (0.15, 500, 0.25, 0.5) are judgment, to be revisited after about 20
+  measured videos.

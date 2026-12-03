@@ -51,6 +51,7 @@ from ..channel_memory import (
     load_channel_memory,
     load_windows,
 )
+from ..channel_performance import load_channel_performance
 from ..clock import Clock, SystemClock
 from ..dotenv import load_env_file
 from . import direction
@@ -2093,9 +2094,12 @@ def build_studio(platform: Any, live: Any, actions: ExceptionActions, apis: Any,
                 "order by 1"), {"brand": brand}).scalars().all()
             # Channel memory: the brand's uploads and runs in flight, never a cancelled
             # run (variety plan 2026-11-28 §1.1); P3's sub-style for an arm naming none.
-            recent = recent_styles(load_channel_memory(
-                conn, brand_id=brand, as_of=(clock or SystemClock()).now(),
-                genre="focus_electronic"), max(RECENT_STYLES, windows.subgenre))
+            memory = load_channel_memory(conn, brand_id=brand,
+                                         as_of=(clock or SystemClock()).now(),
+                                         genre="focus_electronic")
+            recent = recent_styles(memory, max(RECENT_STYLES, windows.subgenre))
+            # Owner 2026-12-04: what each sub-style earned on YouTube, as P2 and P3 weigh it.
+            performance = load_channel_performance(conn, brand_id=brand, memory=memory)
         # Review 2026-11-26 #37: P2 says which sub-styles are only cooling down, so the
         # Start menu can say so instead of a pick that P2 then relaxes or refuses.
         cooling: dict[str, str | None] = {}
@@ -2109,7 +2113,14 @@ def build_studio(platform: Any, live: Any, actions: ExceptionActions, apis: Any,
             cooling = {}
         return {"available": [s for s in available if s and s != "none"],
                 "recent": recent,
-                "cooling": cooling}
+                "cooling": cooling,
+                "performance": {
+                    "median_wti": performance.median_wti,
+                    "measured_videos": performance.measured_videos,
+                    "styles": {name: {"ratio": round(score.ratio, 2), "videos": score.videos,
+                                      "impressions": score.impressions, "wti": score.wti,
+                                      "double_down": score.double_down}
+                               for name, score in performance.styles.items()}}}
 
     return Studio(paths=StudioPaths.from_env(dotenv_path=dotenv_path), actions=actions,
                   open_holds=open_holds, package=package, media=media, runs=runs,

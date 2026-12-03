@@ -372,3 +372,60 @@ def test_template_mood_outside_its_limits_is_refused_at_load() -> None:
     raw["templates"]["focus_minimal_pulse"]["mood"] = ["sensual"]
     with pytest.raises(TemplateLibraryError, match="mood_limits"):
         TemplateLibrary(raw)
+
+
+def _scores(**styles: tuple[float, int, str]) -> Any:
+    """Channel results per sub-style (watch minutes per 1,000 impressions, impressions,
+    verdict) against three neutral videos."""
+    from plm_platform.channel_performance import MeasuredVideo, score_styles
+
+    videos = [MeasuredVideo(f"n{i}", None, "ok", 20, 1000, 250.0) for i in range(3)]
+    videos += [MeasuredVideo(f"v-{name}", name, verdict, 10, impressions, wti)
+               for name, (wti, impressions, verdict) in styles.items()]
+    return score_styles(videos)
+
+
+def test_with_youtube_results_the_sub_style_follows_what_performs() -> None:
+    """Owner 2026-12-04: for an arm that names no sub-style, P3 draws among the sub-styles
+    outside the recent window by their YouTube results; a proven one wins most often, a
+    weak one loses to styles never tried."""
+    from experiments.genome.engine import SubgenrePerformance
+
+    library = default_template_library()
+    performance = SubgenrePerformance(scores=_scores(
+        minimal_pulse=(2500.0, 20000, "ok"), future_garage_focus=(20.0, 20000, "ok")),
+        window=3)
+    picks = [library.choose_subgenre("focus_electronic", f"dir_{i}", (), performance)
+             for i in range(60)]
+    assert picks.count("minimal_pulse") > 30
+    assert picks.count("future_garage_focus") < 3
+    assert len(set(picks)) > 2  # styles never tried are still explored
+    # the same directive always gets the same sub-style
+    assert library.choose_subgenre("focus_electronic", "dir_1", (), performance) == picks[1]
+
+
+def test_with_youtube_results_the_recent_window_still_holds_unless_double_down() -> None:
+    from experiments.genome.engine import SubgenrePerformance
+
+    library = default_template_library()
+    recent = ("minimal_pulse", "deep_work_chillstep", "future_garage_focus")
+    strong = SubgenrePerformance(scores=_scores(minimal_pulse=(2500.0, 20000, "ok")))
+    picks = {library.choose_subgenre("focus_electronic", f"d{i}", recent, strong)
+             for i in range(30)}
+    assert not picks & set(recent)
+    doubled = SubgenrePerformance(scores=_scores(
+        minimal_pulse=(2500.0, 20000, "double_down")))
+    doubled_picks = [library.choose_subgenre("focus_electronic", f"d{i}", recent, doubled)
+                     for i in range(30)]
+    assert "minimal_pulse" in doubled_picks
+    assert not set(doubled_picks) & {"deep_work_chillstep", "future_garage_focus"}
+
+
+def test_without_measured_videos_the_old_rotation_stays() -> None:
+    from experiments.genome.engine import SubgenrePerformance
+    from plm_platform.channel_performance import EMPTY
+
+    library = default_template_library()
+    recent = SUB_STYLES[:8]
+    assert library.choose_subgenre("focus_electronic", "dir_x", recent,
+                                   SubgenrePerformance(scores=EMPTY)) == SUB_STYLES[8]

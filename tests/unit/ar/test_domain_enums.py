@@ -41,4 +41,6 @@ def test_reason_codes_are_the_spec_nine_plus_the_nine_this_build_requires() -> N
         "SUBGENRE_MEMORY_RELAXED",
         # review 2026-11-26: the owner's style is kept through its arms' cooldown
         "OWNER_SUBGENRE_COOLDOWN_RELAXED",
+        # owner 2026-12-04: YouTube results per sub-style weigh in P2's pick
+        "CHANNEL_PERFORMANCE_APPLIED", "SUBGENRE_DOUBLE_DOWN",
     }

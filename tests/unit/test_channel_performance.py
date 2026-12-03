@@ -1,0 +1,122 @@
+"""Sub-style scores from YouTube's results (owner 2026-12-04: pick on what performs)."""
+
+from __future__ import annotations
+
+import math
+import random
+from datetime import UTC, datetime, timedelta
+
+import pytest
+import sqlalchemy as sa
+from plm_platform.channel_memory import VideoMemory
+from plm_platform.channel_performance import (
+    MIN_AGE_DAYS,
+    PRIOR_VARIANCE,
+    WEIGHT,
+    MeasuredVideo,
+    load_channel_performance,
+    score_styles,
+    style_bonus,
+)
+
+NOW = datetime(2026, 12, 4, tzinfo=UTC)
+
+
+def _video(video_id: str, subgenre: str | None, wti: float, impressions: int, *,
+           age: int = 10, verdict: str = "ok") -> MeasuredVideo:
+    return MeasuredVideo(video_id=video_id, subgenre=subgenre, verdict=verdict,
+                         age_days=age, impressions=impressions, wti=wti,
+                         published_at=NOW - timedelta(days=age))
+
+
+def test_no_measured_video_changes_nothing() -> None:
+    performance = score_styles([])
+    assert performance.measured_videos == 0 and not performance.styles
+    assert performance.score("x").mean == 0.0
+    assert performance.score("x").variance == PRIOR_VARIANCE
+
+
+def test_a_style_above_the_channel_median_scores_above_zero_and_below_scores_below() -> None:
+    performance = score_styles([
+        _video("a", "good", 600.0, 1300), _video("b", "bad", 60.0, 1300),
+        _video("c", None, 200.0, 1000), _video("d", None, 250.0, 1000),
+        _video("e", None, 300.0, 1000)])
+    assert performance.median_wti == 250.0
+    assert performance.styles["good"].mean > 0.1
+    assert performance.styles["bad"].mean < -0.2
+    assert performance.styles["good"].ratio > 1.0 > performance.styles["bad"].ratio
+    # videos without a sub-style set the median but score no style
+    assert set(performance.styles) == {"good", "bad"}
+
+
+def test_few_impressions_move_the_score_little() -> None:
+    """oERP1gTZo_E (2026-12-03): 1,410 watch minutes per 1,000 impressions, but from 56
+    impressions. It must not outweigh a style seen 1,300 times."""
+    base = [_video("c", None, 250.0, 1000), _video("d", None, 250.0, 1000)]
+    lucky = score_styles([*base, _video("x", "lucky", 1410.0, 56)]).styles["lucky"]
+    proven = score_styles([*base, _video("y", "proven", 500.0, 1300)]).styles["proven"]
+    assert lucky.mean < proven.mean
+    assert lucky.variance > proven.variance
+
+
+def test_young_videos_do_not_count() -> None:
+    performance = score_styles([_video("a", "new", 10.0, 900, age=MIN_AGE_DAYS - 1)])
+    assert performance.measured_videos == 0
+
+
+def test_double_down_is_read_from_the_newest_video_of_the_style() -> None:
+    performance = score_styles([
+        _video("old", "s", 100.0, 1000, age=30, verdict="ok"),
+        _video("new", "s", 900.0, 1000, age=8, verdict="double_down"),
+        _video("o", "t", 200.0, 1000, age=8, verdict="ok")])
+    assert performance.double_down == frozenset({"s"})
+
+
+def test_the_bonus_is_bounded_and_follows_the_score() -> None:
+    performance = score_styles([
+        _video("a", "good", 2000.0, 5000), _video("b", "bad", 20.0, 5000),
+        _video("c", None, 250.0, 1000)])
+    totals = {"good": 0.0, "bad": 0.0, "never": 0.0}
+    for seed in range(200):
+        bonus = style_bonus(performance, ["good", "bad", "never"], random.Random(seed))
+        assert all(abs(v) <= WEIGHT for v in bonus.values())
+        for k, v in bonus.items():
+            totals[k] += v
+    assert totals["good"] > totals["never"] > totals["bad"]
+    assert math.isclose(totals["never"] / 200, 0.0, abs_tol=0.03)
+
+
+def test_the_bonus_is_the_same_for_the_same_seed() -> None:
+    performance = score_styles([_video("a", "s", 300.0, 900), _video("b", None, 200.0, 900)])
+    assert (style_bonus(performance, ["s", "t"], random.Random(7))
+            == style_bonus(performance, ["t", "s"], random.Random(7)))
+
+
+def test_the_loader_joins_verdicts_to_channel_memory_sub_styles() -> None:
+    engine = sa.create_engine("sqlite://")
+    with engine.begin() as conn:
+        conn.exec_driver_sql("attach database ':memory:' as analytics")
+        conn.exec_driver_sql(
+            "create table analytics.video_verdicts_daily (video_id text, date_str text, "
+            "verdict text, age_days integer, impressions integer, wti real)")
+        for row in (("v1", "2026-12-02", "ok", 9, 1000, 100.0),
+                    ("v1", "2026-12-03", "packaging", 10, 1300, 126.0),
+                    ("v2", "2026-12-03", "ok", 20, 1300, 300.0),
+                    ("v3", "2026-12-03", "low_data", 20, None, None)):
+            conn.exec_driver_sql(
+                "insert into analytics.video_verdicts_daily values (?, ?, ?, ?, ?, ?)", row)
+        memory = [VideoMemory(state="uploaded", brand_id="b", at=NOW,
+                              youtube_video_id="v1", subgenre="downtempo_synth"),
+                  VideoMemory(state="in_flight", brand_id="b", at=NOW, subgenre="x")]
+        performance = load_channel_performance(conn, brand_id="b", now=NOW, memory=memory)
+    assert performance.measured_videos == 2
+    assert performance.median_wti == pytest.approx(213.0)
+    style = performance.styles["downtempo_synth"]
+    assert style.videos == 1 and style.impressions == 1300 and style.mean < 0
+
+
+def test_the_loader_is_empty_without_the_analytics_table() -> None:
+    engine = sa.create_engine("sqlite://")
+    with engine.connect() as conn:
+        performance = load_channel_performance(conn, brand_id="b", now=NOW, memory=[])
+    assert performance.measured_videos == 0

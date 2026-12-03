@@ -51,8 +51,12 @@ def cluster_snapshot(arms: Sequence[ContentArm], *, threshold: float) -> dict[st
 def prepare_cycle(*, arms: Sequence[ContentArm], posteriors: Mapping[str, PosteriorState],
                   policy: PolicyConfig, settings: ARSettings, model: RewardModel,
                   rng: random.Random, selection_recency: Mapping[str, float],
-                  min_components: int, warnings: Sequence[str]) -> PreparedCycle:
-    """Eligibility (§83/§111), evidence classes (§14), fatigue-adjusted ranking (§26/§58)."""
+                  min_components: int, warnings: Sequence[str],
+                  bonus: Mapping[str, float] | None = None) -> PreparedCycle:
+    """Eligibility (§83/§111), evidence classes (§14), fatigue-adjusted ranking (§26/§58).
+
+    ``bonus`` (arm id → amount) is added to an arm's draw after the fatigue penalty: its
+    sub-style's channel performance (:mod:`plm_platform.channel_performance`)."""
     ineligible: dict[str, str] = {}
     ranked_arms: list[ContentArm] = []
     for arm in arms:
@@ -88,7 +92,8 @@ def prepare_cycle(*, arms: Sequence[ContentArm], posteriors: Mapping[str, Poster
             collected.append(ReasonCode.FATIGUE_COOLDOWN.value)
         adjusted.append(ArmSample(
             arm_id=sample.arm_id,
-            sampled_reward=max(0.0, sample.sampled_reward - penalty),
+            sampled_reward=max(0.0, sample.sampled_reward - penalty
+                               + (bonus or {}).get(sample.arm_id, 0.0)),
             posterior_expected_reward=sample.posterior_expected_reward,
         ))
     # Drawn after the Thompson draws, so the draws themselves are unchanged by it.

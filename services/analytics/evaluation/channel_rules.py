@@ -2,7 +2,8 @@
 
 Read-only: it only labels videos from facts YouTube reported (thumbnail impressions and
 CTR from the Reporting API reach job, average view duration from the Analytics API). It
-never edits a video and never feeds P2. The thresholds are the spec's heuristics, to be
+never edits a video. Its stored rows (``analytics.video_verdicts_daily``) set the style
+scores P2 and P3 weigh (``plm_platform.channel_performance``, ADR-0047). The thresholds are the spec's heuristics, to be
 recalibrated against the channel's own medians after about 30 videos.
 
 Each video is compared with the medians of the *other* videos that have the same fact,
