@@ -365,12 +365,16 @@ function copyButton(text, label = 'Copy prompt') {
 
 // A song's prompt: its paste-in texts each in their own box with their own copy button
 // (Suno keeps Styles and Exclude styles apart); the whole text when the sheet has none.
-function songPrompt(song) {
+function songPrompt(song, name) {
   if (!(song.fields || []).length) return [h('div', { class: 'prompt' }, song.text), copyButton(song.text)];
+  // The internal file name is replaced by the song's title (songName) on the page: the
+  // sheet's own Title field shows it, and a sheet without one gets that field first.
+  const fields = song.fields.some((f) => f.label === 'Title')
+    ? song.fields.map((f) => (f.label === 'Title' ? { ...f, text: name } : f))
+    : [{ label: 'Title', text: name }, ...song.fields];
   return [
-    // The internal file name is replaced by the song's title (songName) on the page.
     h('div', { class: 'prompt' }, (song.info || []).filter((l) => !l.startsWith('Save as:')).join('\n')),
-    ...song.fields.map((f) => h('div', { class: 'field' },
+    ...fields.map((f) => h('div', { class: 'field' },
       h('div', { class: 'field-head' }, h('strong', {}, f.label), ` (${f.text.length} characters) `, copyButton(f.text, `Copy ${f.label}`)),
       h('div', { class: 'prompt' }, f.text))),
   ];
@@ -1042,9 +1046,7 @@ function songsSection(p) {
         h('summary', { title: `${song.stem}.wav` }, h('strong', {}, `Song ${n} `), h('span', { class: 'mono' }, `${songName(p, n)} `), h('span', { class: 'muted' }, `(${sheet.source}) `), songLength(song),
           byClaude.length > 0 && song.written_by === 'template' && song.director_refused
             ? h('span', { class: 'muted' }, ` template kept: ${song.director_refused}`) : null),
-        h('div', { class: 'field' }, h('div', { class: 'field-head' }, h('strong', {}, 'Title (in Suno, and the file name)'), ' ', copyButton(songName(p, n), 'Copy title')),
-          h('div', { class: 'prompt mono' }, songName(p, n))),
-        songPrompt(song),
+        songPrompt(song, songName(p, n)),
         h('div', { class: 'row-actions' },
           p.songs.waiting ? h('span', {}, h('span', { class: 'muted' }, song.saved ? 'Replace file:' : 'Upload:'), uploadInput('.wav,.m4a,audio/wav,audio/mp4', url)) : null),
         song.saved ? h('audio', { controls: true, preload: 'none', src: `${url}/audio` }) : null,
