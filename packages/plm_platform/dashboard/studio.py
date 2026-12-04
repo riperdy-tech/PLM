@@ -899,6 +899,45 @@ class Studio:
             raise _refuse(422, "song_unusable", f"{stem}.wav {problem}")
         return {"saved": f"{stem}.wav", "bytes": len(data), "seconds": wav_seconds(target)}
 
+    def save_playlist(self, stems: Sequence[str], source: Path) -> dict[str, Any]:
+        """One file holding the songs ``stems`` in that order (owner 2026-12-04), split
+        at the quiet gaps between them. Every piece passes P4's check before any is
+        saved; a refusal saves nothing."""
+        import shutil
+        import tempfile
+
+        from .playlist import PlaylistError, split_playlist
+
+        self._music_inboxes()
+        sheets = self.songs()["sheets"]
+        wanted = {s["stem"]: (Path(sheet["inbox"]), s.get("text")) for sheet in sheets
+                  for s in sheet["songs"]}
+        unknown = [s for s in stems if _STEM.match(s) is None or s not in wanted]
+        if not stems or unknown or len(set(stems)) != len(stems):
+            raise _refuse(404, "song_not_awaited",
+                          f"no waiting prompt sheet names {(unknown or ['a song'])[0]}.wav")
+        try:
+            from music_factory.providers.suno_manual import song_problem
+        except ImportError:
+            song_problem = None  # type: ignore[assignment]
+        with tempfile.TemporaryDirectory(dir=wanted[stems[0]][0]) as tmp:
+            try:
+                pieces = split_playlist(source, len(stems), Path(tmp))
+            except PlaylistError as exc:
+                raise _refuse(422, "playlist_unsplittable", str(exc)) from exc
+            problems = []
+            for number, (stem, piece) in enumerate(zip(stems, pieces, strict=True), 1):
+                problem = None if song_problem is None else song_problem(
+                    piece.path, wanted[stem][1])
+                if problem is not None:
+                    problems.append(f"song {number} ({piece.seconds / 60:.1f} min) {problem}")
+            if problems:
+                raise _refuse(422, "song_unusable", "; ".join(problems))
+            for stem, piece in zip(stems, pieces, strict=True):
+                shutil.move(str(piece.path), str(wanted[stem][0] / f"{stem}.wav"))
+        return {"saved": [{"song": f"{stem}.wav", "seconds": round(piece.seconds, 1)}
+                          for stem, piece in zip(stems, pieces, strict=True)]}
+
     def song_file(self, stem: str) -> Path:
         """A saved song, to play in the Studio."""
         if _STEM.match(stem) is None:

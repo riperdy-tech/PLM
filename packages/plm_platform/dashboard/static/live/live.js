@@ -368,7 +368,8 @@ function copyButton(text, label = 'Copy prompt') {
 function songPrompt(song) {
   if (!(song.fields || []).length) return [h('div', { class: 'prompt' }, song.text), copyButton(song.text)];
   return [
-    h('div', { class: 'prompt' }, (song.info || []).join('\n')),
+    // The internal file name is replaced by the song's title (songName) on the page.
+    h('div', { class: 'prompt' }, (song.info || []).filter((l) => !l.startsWith('Save as:')).join('\n')),
     ...song.fields.map((f) => h('div', { class: 'field' },
       h('div', { class: 'field-head' }, h('strong', {}, f.label), ` (${f.text.length} characters) `, copyButton(f.text, `Copy ${f.label}`)),
       h('div', { class: 'prompt' }, f.text))),
@@ -935,21 +936,59 @@ function songLength(song) {
     `saved, ${minutes(song.seconds)}` + (song.expected_seconds ? ` (asked about ${minutes(song.expected_seconds)})` : ''));
 }
 
-function batchUpload(songs) {
+// Owner 2026-12-04: a song's name is the project's start date and its number
+// (2026-12-04-1), the title to give it in Suno; the trk_... file name stays internal.
+function songName(p, n) {
+  const d = new Date(p.started || Date.now());
+  const pad = (x) => String(x).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}-${n}`;
+}
+
+function playlistUpload(p, songs) {
+  const result = h('div', { class: 'result' });
+  const input = h('input', { type: 'file', accept: '.wav,.m4a,audio/wav,audio/mp4', onchange: async () => {
+    const file = (input.files || [])[0];
+    if (!file) return;
+    const saved = songs.filter((s) => s.saved).length;
+    const question = `Split ${file.name} into ${songs.length} songs, in this order:\n\n`
+      + songs.map((s, i) => songName(p, i + 1)).join(', ')
+      + (saved ? `\n\n${saved} song(s) already saved will be replaced.` : '');
+    if (!window.confirm(question)) { input.value = ''; return; }
+    studioBusy += 1;
+    result.className = 'result';
+    result.textContent = `uploading and splitting ${file.name} (a long file takes a minute)...`;
+    try {
+      const stems = songs.map((s) => s.stem).join(',');
+      const out = await authedSend(`/api/studio/playlist?stems=${encodeURIComponent(stems)}`, 'PUT', file, 'application/octet-stream')
+        .catch((e) => ({ ok: false, status: 0, body: { detail: { code: 'network_error', message: String(e) } } }));
+      if (!out.ok) { result.className = 'result refused'; result.textContent = refusal(out); return; }
+      result.className = 'result done';
+      result.textContent = `Saved ${out.body.saved.length}: ` + out.body.saved.map((x, i) => `${songName(p, i + 1)} ${minutes(x.seconds)}`).join(', ');
+    } finally { studioBusy -= 1; input.value = ''; }
+    refreshStudio(true);
+  } });
+  return h('div', { class: 'row-actions' }, h('strong', {}, 'Select playlist file:'), input,
+    h('span', { class: 'muted' }, ' one file with every song, in song order, a short silence between songs'), result);
+}
+
+function batchUpload(p, songs) {
   const result = h('div', { class: 'result' });
   const input = h('input', { type: 'file', multiple: true, accept: '.wav,.m4a,audio/wav,audio/mp4', onchange: async () => {
     const files = [...(input.files || [])];
     if (!files.length) return;
+    const base = (f) => f.name.replace(/\.(wav|m4a)$/i, '');
+    const names = new Map(songs.map((s, i) => [s.stem, songName(p, i + 1)]));
     const missing = songs.filter((s) => !s.saved).map((s) => s.stem);
-    const byName = new Map(files.map((f) => [f.name.replace(/\.(wav|m4a)$/i, ''), f]));
+    const byName = new Map(files.map((f) => [base(f), f]));
     const plan = [];
-    const left = files.filter((f) => !missing.includes(f.name.replace(/\.(wav|m4a)$/i, '')));
+    const named = new Set([...missing, ...missing.map((st) => names.get(st))]);
+    const left = files.filter((f) => !named.has(base(f)));
     for (const stem of missing) {
-      const f = byName.get(stem) || left.shift();
+      const f = byName.get(stem) || byName.get(names.get(stem)) || left.shift();
       if (f) plan.push([stem, f]);
     }
     if (!plan.length) { result.textContent = 'Every song is already saved.'; return; }
-    const text = plan.map(([stem, f]) => `${f.name} -> ${stem}.wav`).join('\n');
+    const text = plan.map(([stem, f]) => `${f.name} -> ${names.get(stem)}`).join('\n');
     if (!window.confirm(`Save these files, in this order?\n\n${text}`)) { input.value = ''; return; }
     studioBusy += 1;
     try {
@@ -992,16 +1031,19 @@ function songsSection(p) {
   } else if (notes.length && notes[0].reason) {
     card.append(h('p', { class: 'muted' }, `Template prompts kept (Claude: ${notes[0].reason}).`));
   }
-  if (p.songs.waiting && missing) card.append(batchUpload(all));
+  if (p.songs.waiting) card.append(playlistUpload(p, all));
+  if (p.songs.waiting && missing) card.append(batchUpload(p, all));
   let n = 0;
   for (const sheet of sheets) {
     for (const song of sheet.songs) {
       n += 1;
       const url = `/api/studio/songs/${encodeURIComponent(song.stem)}`;
       card.append(h('details', { class: 'song', open: !song.saved, 'data-key': `song:${song.stem}` },
-        h('summary', {}, h('strong', {}, `Song ${n} `), h('span', { class: 'mono muted' }, `${song.stem}.wav (${sheet.source}) `), songLength(song),
+        h('summary', { title: `${song.stem}.wav` }, h('strong', {}, `Song ${n} `), h('span', { class: 'mono' }, `${songName(p, n)} `), h('span', { class: 'muted' }, `(${sheet.source}) `), songLength(song),
           byClaude.length > 0 && song.written_by === 'template' && song.director_refused
             ? h('span', { class: 'muted' }, ` template kept: ${song.director_refused}`) : null),
+        h('div', { class: 'field' }, h('div', { class: 'field-head' }, h('strong', {}, 'Title (in Suno, and the file name)'), ' ', copyButton(songName(p, n), 'Copy title')),
+          h('div', { class: 'prompt mono' }, songName(p, n))),
         songPrompt(song),
         h('div', { class: 'row-actions' },
           p.songs.waiting ? h('span', {}, h('span', { class: 'muted' }, song.saved ? 'Replace file:' : 'Upload:'), uploadInput('.wav,.m4a,audio/wav,audio/mp4', url)) : null),

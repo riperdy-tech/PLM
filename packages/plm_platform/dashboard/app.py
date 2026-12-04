@@ -24,6 +24,7 @@ import hmac
 import html
 import json
 import secrets
+import tempfile
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from pathlib import Path
 from typing import Any, Final
@@ -388,6 +389,8 @@ SONG_UPLOAD_LIMIT: Final[int] = 512 * 1024 * 1024
 """The largest song upload (WAV or M4A) the Studio reads."""
 IMAGE_UPLOAD_LIMIT: Final[int] = 50 * 1024 * 1024
 """The largest picture upload the Studio reads."""
+PLAYLIST_UPLOAD_LIMIT: Final[int] = 4 * 1024 * 1024 * 1024
+"""The largest playlist upload (every song of a project in one file), streamed to disk."""
 
 
 def _too_large(limit: int) -> HTTPException:
@@ -408,6 +411,21 @@ async def _upload(request: Request, limit: int) -> bytes:
         if len(body) > limit:
             raise _too_large(limit)
     return bytes(body)
+
+
+async def _upload_to(request: Request, limit: int, target: Path) -> None:
+    """The request body written to ``target`` as it arrives (a playlist can be larger
+    than memory should hold), refused (413) like :func:`_upload`."""
+    declared = request.headers.get("content-length", "")
+    if declared.isdigit() and int(declared) > limit:
+        raise _too_large(limit)
+    size = 0
+    with target.open("wb") as out:
+        async for chunk in request.stream():
+            size += len(chunk)
+            if size > limit:
+                raise _too_large(limit)
+            out.write(chunk)
 
 
 def _studio_routes(app: FastAPI, studio: Studio, require_token: Any) -> None:
@@ -491,6 +509,16 @@ def _studio_routes(app: FastAPI, studio: Studio, require_token: Any) -> None:
         # In a thread: an M4A is decoded by ffmpeg, which takes seconds.
         saved: dict[str, Any] = await asyncio.to_thread(
             guarded, lambda: studio.save_song(stem, data))
+        return saved
+
+    @app.put("/api/studio/playlist", dependencies=[Depends(require_token)])
+    async def studio_playlist(request: Request, stems: str) -> dict[str, Any]:
+        """One file with the songs ``stems`` (comma-separated, in order), split and saved."""
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "playlist.upload"
+            await _upload_to(request, PLAYLIST_UPLOAD_LIMIT, source)
+            saved: dict[str, Any] = await asyncio.to_thread(guarded, lambda: studio.save_playlist(
+                [s for s in stems.split(",") if s], source))
         return saved
 
     @app.post("/api/studio/songs/done", dependencies=[Depends(require_token)])
