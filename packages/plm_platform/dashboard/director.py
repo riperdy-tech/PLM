@@ -296,7 +296,8 @@ _FOREGROUND_OPENING: Final = re.compile(
 """Words that put a melody in front when they are in the text's first phrase."""
 _FOREGROUND: Final = re.compile(
     r"\b(?:melody|lead)[-\s]first\b|\bcatchy\b|\bsoaring\b|\bfront\s+and\s+cent(?:er|re)\b"
-    r"|\bprominent\s+(?:lead|melody)\b|\bhook[-\s]driven\b|\bsing-?along\b", re.IGNORECASE)
+    r"|\bprominent\s+(?:lead|melody)\b|\bhook[-\s]driven\b|\bsing-?along\b"
+    r"|\bcall[-\s]and[-\s]response\b|\banswering\s+melod\w*", re.IGNORECASE)
 _FOREGROUND_NEGATED: Final = re.compile(
     r"\b(?:no|not|never|without|avoid(?:ing)?)\s+(?:a\s+)?(?:[a-z-]+\s+)?"
     r"(?:catchy|soaring|prominent|hook[-\s]driven|sing-?along)\b(?:\s+(?:lead|melody|hook))?",

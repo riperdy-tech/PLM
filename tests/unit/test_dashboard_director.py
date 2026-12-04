@@ -78,6 +78,8 @@ def test_a_text_that_keeps_the_facts_is_accepted(text: str) -> None:
     ("cascading pluck arpeggio, focus music, instrumental, no vocals", "melody"),
     ("warm pads, focus music, melody-first opening, instrumental, no vocals", "melody"),
     ("warm pads, focus music, a catchy hook, instrumental, no vocals", "melody"),
+    ("warm pads, focus music, melody: call-and-response fragments, instrumental, no vocals",
+     "melody"),
 ])
 def test_a_text_that_breaks_a_rule_is_refused(text: str, why: str) -> None:
     problem = styles_problem(text, FACTS)
