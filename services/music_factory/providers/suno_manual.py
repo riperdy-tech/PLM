@@ -157,7 +157,7 @@ _STYLE_PHRASES = {
     "energy": "{} energy",
     "foreground lead": "{} lead",
     "groove": "groove: {}",
-    "melodic character": "melody: {}",
+    "melodic character": "background motif: {}",
     "harmonic motion": "harmony: {}",
     "arrangement progression": "arrangement: {}",
     "mix balance": "mix: {}",

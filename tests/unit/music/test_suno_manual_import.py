@@ -362,7 +362,7 @@ def test_styles_text_keeps_every_descriptor_of_the_prompt() -> None:
         "dusty rhodes, vinyl crackle, sidechain kick", "instrumental riff hook",
         "loop progression structure", "low energy", "dusty rhodes lead",
         "groove: restrained pulse with brief fills",
-        "melody: answering melody in a contrasting register",
+        "background motif: answering melody in a contrasting register",
         "harmony: open intervals and delayed resolutions",
         "arrangement: gradual thinning toward the ending",
         "space between phrases, short phrases with rests and light accents",

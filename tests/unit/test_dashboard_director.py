@@ -37,8 +37,8 @@ from tests.unit.test_dashboard_studio import PKG, _studio
 NOW = datetime(2026, 11, 27, 9, tzinfo=UTC)
 FACTS = Facts(bpm=84, key="D minor", moods=("focused", "calm"), seconds=180,
               instrumental=True)
-GOOD = ("instrumental, no vocals, focused calm mood, 84 BPM, key of D minor, soft "
-        "felt piano lead over a dusty half-time beat, warm tape hiss")
+GOOD = ("instrumental, no vocals, focus music, focused calm mood, 84 BPM, key of D minor, "
+        "soft felt piano lead over a dusty half-time beat, warm tape hiss")
 
 
 # -- the checks ------------------------------------------------------------------------------
@@ -46,9 +46,10 @@ GOOD = ("instrumental, no vocals, focused calm mood, 84 BPM, key of D minor, sof
 
 @pytest.mark.parametrize("text", [
     GOOD,
-    "Instrumental only, no vocals, about 180 seconds long. deep pads, dreamy mood.",
-    "instrumental, without vocals, glassy arpeggios, no vocals or lyrics, no choir",
-    "instrumental, no vocals, 84bpm, rolling sub bass, hopeful and uplifting",
+    "Instrumental only, no vocals, about 180 seconds long. deep pads, focus music.",
+    "instrumental, without vocals, focus music, glassy arpeggios, no vocals or lyrics",
+    "instrumental, no vocals, 84bpm, rolling sub bass, hopeful and uplifting focus music",
+    "warm pads, focus music, no catchy melody, never a soaring lead, instrumental, no vocals",
 ])
 def test_a_text_that_keeps_the_facts_is_accepted(text: str) -> None:
     assert styles_problem(text, FACTS) is None
@@ -71,6 +72,12 @@ def test_a_text_that_keeps_the_facts_is_accepted(text: str) -> None:
     ("instrumental, no vocals, in the style of a famous producer", "artist"),
     ("instrumental, no vocals, sounds like Burial", "artist"),
     ("instrumental, no vocals, like Tycho with warm pads", "artist"),
+    # owner 2026-12-04: a focus track that came back as a song
+    ("instrumental, no vocals, warm pads, " + "soft hiss, " * 30 + "focus music", "focus"),
+    ("soft vibraphone lead over the lamp, focus music, instrumental, no vocals", "melody"),
+    ("cascading pluck arpeggio, focus music, instrumental, no vocals", "melody"),
+    ("warm pads, focus music, melody-first opening, instrumental, no vocals", "melody"),
+    ("warm pads, focus music, a catchy hook, instrumental, no vocals", "melody"),
 ])
 def test_a_text_that_breaks_a_rule_is_refused(text: str, why: str) -> None:
     problem = styles_problem(text, FACTS)
@@ -80,7 +87,7 @@ def test_a_text_that_breaks_a_rule_is_refused(text: str, why: str) -> None:
 def test_a_named_key_is_refused_when_the_spec_names_no_key() -> None:
     open_key = Facts(bpm=84, key=None, moods=("calm",), seconds=180, instrumental=True)
     assert styles_problem("instrumental, no vocals, A minor pads", open_key) is not None
-    assert styles_problem("instrumental, no vocals, minor pads", open_key) is None
+    assert styles_problem("instrumental, no vocals, focus music, minor pads", open_key) is None
 
 
 def test_an_exclude_may_name_vocals_but_not_the_instrumental_itself() -> None:

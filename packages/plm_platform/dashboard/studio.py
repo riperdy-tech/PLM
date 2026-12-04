@@ -568,6 +568,11 @@ class Studio:
                                                      labels=STYLE_LABELS)
             context["channel_median"] = direction.channel_median(rows)
         context["bounds"] = direction.brief_bounds(rows, self.windows, available)
+        scores = (found.get("performance") or {}).get("styles")
+        if scores:  # owner 2026-12-04: a pick on one video's raw CTR (56 impressions)
+            context["style_scores"] = {
+                STYLE_LABELS.get(name, name): {**score, "id": name}
+                for name, score in scores.items()}
         reflection = self.reflection()
         if reflection:
             context["latest_reflection"] = {k: reflection.get(k)

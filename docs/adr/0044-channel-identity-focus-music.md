@@ -57,7 +57,7 @@ how well they serve the project target, not by preference. Decisions:
    `restrained_retro_future`, `organic_electronic`,
    `piano_synth_concentration`. They span the IN list without crossing into
    OUT, and nine is inside the 6–12 the bandit needs.
-2. **Tempo 70–110 BPM on every track.** Below about 70 drifts into sleep and
+2. **Tempo 70–110 BPM on every track.** *(Narrowed to 70–100, sub-styles at most 96, by ADR-0048.)* Below about 70 drifts into sleep and
    ambient-drone territory (OUT). Above about 110 drifts into dance (OUT). Focus
    listening wants a steady, subdued pulse.
 3. **Video length 90–120 min, replacing ADR-0036's 45–75 min for this brand.** *(Superseded by the 20–30 min revision below.)*

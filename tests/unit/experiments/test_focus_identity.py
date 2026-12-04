@@ -76,7 +76,7 @@ def test_every_focus_template_is_instrumental_and_inside_the_identity() -> None:
         assert genome.energy.value in ("low", "medium")
         assert 70 <= genome.bpm.min_bpm <= genome.bpm.max_bpm <= 110
         assert template.bpm_limits is not None
-        assert (template.bpm_limits.min_bpm, template.bpm_limits.max_bpm) == (70, 110)
+        assert (template.bpm_limits.min_bpm, template.bpm_limits.max_bpm) == (70, 100)
         # inside manual supply's 90-300 s per-song limits
         assert 90 <= genome.track_duration.min_seconds <= genome.track_duration.max_seconds <= 300
         assert (genome.playlist_duration.min_seconds,
@@ -109,7 +109,7 @@ def test_an_inferred_focus_genre_still_takes_the_sub_style() -> None:
     """A P1 focus arm often names no genre: P3 infers focus_electronic, then the sub-style."""
     genome = build_genome_from_directive(_focus({"subgenre": "Minimal Pulse"}))
     assert (genome.genre, genome.subgenre) == ("focus_electronic", "minimal_pulse")
-    assert genome.bpm.target_bpm == 102
+    assert genome.bpm.target_bpm == 92
 
 
 def test_no_subgenre_gets_a_chosen_sub_style_and_an_unlisted_one_is_recorded() -> None:
@@ -258,7 +258,7 @@ def test_a_sub_style_package_keeps_its_sound_through_a_top_up() -> None:
         assert arrangement["subgenre"] == "organic_electronic"
         assert arrangement["lead_instrument"] in organic_leads
         assert spec.creative_latitude["energy"] in ("low", "medium")
-        assert 84 <= spec.bounded_preferences.bpm <= 108  # the sub-style's own range
+        assert 80 <= spec.bounded_preferences.bpm <= 96  # the sub-style's own range
         assert spec.vocal_spec == {"vocal_mode": "instrumental", "vocal_gender": "none"}
 
 
@@ -275,7 +275,7 @@ def test_tracks_vary_their_tempo_inside_the_genome_range_reproducibly() -> None:
     again = materialize_package(exp, exp.treatments[0], genome, created_at=FIXED_NOW)
     bpms = [spec.bounded_preferences.bpm for spec in package.track_specs]
     assert bpms == [spec.bounded_preferences.bpm for spec in again.track_specs]
-    assert bpms[0] == genome.bpm.target_bpm == 96
+    assert bpms[0] == genome.bpm.target_bpm == 89
     assert all(genome.bpm.min_bpm <= bpm <= genome.bpm.max_bpm for bpm in bpms)
     assert len(set(bpms)) >= 3
     _, extra = extend_package(package, count=2, idempotency_key="k", created_at=FIXED_NOW)

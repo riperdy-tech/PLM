@@ -111,7 +111,7 @@ def test_one_video_has_distinct_combinations_moods_and_tempos() -> None:
     genome = video[0]["genome"]
     bpms = [s["spec"].bounded_preferences.bpm for s in video]
     assert all(genome.bpm.min_bpm <= bpm <= genome.bpm.max_bpm for bpm in bpms)
-    assert all(70 <= bpm <= 108 for bpm in bpms)
+    assert all(70 <= bpm <= 96 for bpm in bpms)
     assert len(set(bpms)) >= 6 and max(bpms) - min(bpms) >= 12
     for song, bpm in zip(video, bpms, strict=True):
         assert f"{bpm} BPM" in song["styles"]  # sheet and spec agree (P5 checks the spec)
@@ -149,7 +149,7 @@ def test_every_sub_style_has_its_own_wider_palette_and_tempo_range() -> None:
         assert bpm.max_bpm - bpm.min_bpm >= 14, sub
         # P5 (p5-identity-audio-v2): 70-110 +-2, and no tempo whose double or half lands
         # in the held 112-136 zone
-        assert 70 <= bpm.min_bpm and bpm.max_bpm <= 108, sub
+        assert 70 <= bpm.min_bpm and bpm.max_bpm <= 96, sub
     assert len({frozenset(_SUBGENRE_PALETTES[s]["texture"]) for s in subs}) == len(subs)
 
 
@@ -162,3 +162,24 @@ def test_a_spec_without_the_song_character_compiles_exactly_as_before() -> None:
         direction.pop(key)
     prompt = build_generation_prompt(adapt_track_spec(wire)).prompt
     assert prompt.startswith("FOCUS_ELECTRONIC track. mood: ")
+
+
+def test_a_focus_song_is_background_music_not_a_song() -> None:
+    """Owner, 2026-12-04: a focus song came back as a melody. Every focus song names its
+    texture and scene before its lead, and its harmony, arrangement and groove come from
+    the calm focus sets (no melody-first opening, no lead entry or lift, no busy groove)."""
+    from experiments.materialization.arrangements import (
+        _BUSY_GROOVES,
+        _FOCUS_ARCS,
+        _FOCUS_HARMONIES,
+    )
+
+    for song in _video("dir_bg_a", (), songs=12):
+        direction = song["spec"].creative_latitude["track_arrangement"]
+        assert direction["harmonic_motion"] in _FOCUS_HARMONIES
+        assert direction["arrangement_arc"] in _FOCUS_ARCS
+        assert direction["rhythmic_feel"] not in _BUSY_GROOVES
+        styles = song["styles"]
+        lead = direction["lead_instrument"].replace("_", " ")
+        assert styles.index(direction["texture"]) < styles.index(lead), styles
+        assert "melody-first" not in styles and "melody:" not in styles

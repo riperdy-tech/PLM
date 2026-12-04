@@ -77,14 +77,15 @@ def compute_prompt_hash(
 
 
 _CHARACTER_ORDER: tuple[str, ...] = (
-    "mood", "energy shape", "foreground lead", "texture", "scene", "instrument palette",
+    "mood", "energy shape", "texture", "scene", "foreground lead", "instrument palette",
     "production approach", "groove", "melodic character", "harmonic motion",
     "arrangement progression", "hook character", "section structure", "harmonic key", "bpm",
     "energy", "genre", "for", "vocals", "vocal character", "mix balance",
 )
 """The descriptor order of a track with its own character (P3 v9, owner 2026-11-27):
-Suno weights the opening words most, so the song's mood, energy shape, lead and texture
-come first and the genre, purpose and "no vocals" (the same on every song) later."""
+Suno weights the opening words most, so the song's mood, energy shape, texture, scene and
+lead come first and the genre, purpose and "no vocals" (the same on every song) later. The
+lead follows the texture and scene (owner 2026-12-04): a lead named first became the song."""
 
 
 def _open_with_character(

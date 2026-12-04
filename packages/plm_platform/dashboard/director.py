@@ -287,6 +287,20 @@ _URL: Final = re.compile(r"https?://|\bwww\.|\b[a-z0-9-]+\.(?:com|net|org|io|fm|
 _ARTIST: Final = (re.compile(r"\b(?:in the style of|style of|inspired by|reminiscent of|"
                              r"sounds? like|feat\.|featuring)\b", re.IGNORECASE),
                   re.compile(r"\b(?:[Ll]ike|[àa] la)\s+(?:the\s+)?[A-Z]"))
+_FOCUS: Final = re.compile(r"\bfocus\b", re.IGNORECASE)
+FOCUS_WITHIN: Final = 250
+"""Characters from the start in which the text must say "focus" (owner 2026-12-04: the
+rewrites that left it out or buried it at the end came back as songs, not focus music)."""
+_FOREGROUND_OPENING: Final = re.compile(
+    r"\b(?:lead|solo|melod\w*|arpeggi\w*|riff|hook|theme|tune)\b", re.IGNORECASE)
+"""Words that put a melody in front when they are in the text's first phrase."""
+_FOREGROUND: Final = re.compile(
+    r"\b(?:melody|lead)[-\s]first\b|\bcatchy\b|\bsoaring\b|\bfront\s+and\s+cent(?:er|re)\b"
+    r"|\bprominent\s+(?:lead|melody)\b|\bhook[-\s]driven\b|\bsing-?along\b", re.IGNORECASE)
+_FOREGROUND_NEGATED: Final = re.compile(
+    r"\b(?:no|not|never|without|avoid(?:ing)?)\s+(?:a\s+)?(?:[a-z-]+\s+)?"
+    r"(?:catchy|soaring|prominent|hook[-\s]driven|sing-?along)\b(?:\s+(?:lead|melody|hook))?",
+    re.IGNORECASE)
 
 
 def normal_key(text: str | None) -> str | None:
@@ -350,7 +364,23 @@ def styles_problem(text: str, facts: Facts) -> str | None:
                 return f"changes the length to {found.group(0)} ({facts.seconds} seconds)"
     if _URL.search(text):
         return "contains a URL"
-    return _artist_problem(text)
+    artist = _artist_problem(text)
+    if artist:
+        return artist
+    return _foreground_problem(text)
+
+
+def _foreground_problem(text: str) -> str | None:
+    """Why the text would make a song rather than focus music (owner 2026-12-04)."""
+    if not _FOCUS.search(text[:FOCUS_WITHIN]):
+        return f"does not say focus in its first {FOCUS_WITHIN} characters"
+    opening = _FOREGROUND_OPENING.search(text.split(",", 1)[0])
+    if opening:
+        return f"opens with a melody in front ({opening.group(0)!r} in the first phrase)"
+    foreground = _FOREGROUND.search(_FOREGROUND_NEGATED.sub(" ", text))
+    if foreground:
+        return f"asks for a melody in front ({foreground.group(0)!r})"
+    return None
 
 
 def exclude_problem(text: str) -> str | None:
@@ -694,11 +724,15 @@ SONGS_SYSTEM: Final = (
     "style of\" or \"like <artist>\", no URLs; at most 1000 characters on one line of "
     "comma-separated style phrases. Make the songs of this video clearly distinct from "
     "each other (lead instrument, groove, texture, arrangement) while staying inside the "
-    "video's sub-style, and clearly different from the recent videos' prompts. The tool "
-    "weighs the first words most: open every text with what makes that song different "
-    "(its lead, texture, groove or scene), never with the genre, mood, tempo or key, and "
-    "do not start two songs with the same words; put genre, mood, BPM, key and "
-    "\"instrumental, no vocals\" later in the text. Name a mood only as one of the "
+    "video's sub-style, and clearly different from the recent videos' prompts. This is "
+    "background music to work to, not a song: no part may grab attention. The tool weighs "
+    "the first words most, so open every text with the song's background bed (its pads, "
+    "texture, atmosphere or scene), never with the lead instrument, a melody, an arpeggio "
+    "or a riff, and never with the genre, mood, tempo or key; do not start two songs with "
+    "the same words. Say \"focus music\" within the first three phrases. Name the lead "
+    "instrument once, after the bed, as soft and in the background; never ask for a "
+    "melody-first opening, a catchy or prominent melody, a hook or a lift. Put mood, BPM, "
+    "key and \"instrumental, no vocals\" later in the text. Name a mood only as one of the "
     "allowed words followed by \"mood\" (never \"study mood\"). Answer only with the "
     "requested JSON.")
 
@@ -708,7 +742,11 @@ BRIEF_SYSTEM: Final = (
     "list given and, where offered, one visual world, one thumbnail style and one motion "
     "profile from their lists, so the next video is clearly different from the last ones "
     "and leans towards what viewers responded to (compare each video's results with the "
-    "channel's own median, not with other channels). Write a one-sentence concept of the "
+    "channel's own median, not with other channels). Judge a sub-style by its entry in "
+    "style_scores (ratio: its watch minutes per 1,000 impressions against the channel, "
+    "already discounted for few impressions), never by one video's click-through rate: "
+    "a video with under 1,000 impressions proves nothing, and a high rate on few "
+    "impressions is chance. Write a one-sentence concept of the "
     "video (at most 128 characters): a scene and a working moment, plain words, no artist "
     "or brand names, no URLs, nothing about sleep, relaxation, meditation, brainwaves, Hz "
     "or health, no vocals. Say in one or two sentences what to do differently from the "

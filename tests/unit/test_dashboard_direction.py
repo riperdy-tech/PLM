@@ -166,6 +166,21 @@ def test_start_shows_claudes_brief_from_channel_memory(tmp_path: Path) -> None:
     assert log[0]["ok"] is True and log[0]["calls"] == 1
 
 
+def test_the_brief_weighs_style_scores_not_one_videos_click_rate(tmp_path: Path) -> None:
+    """Owner, 2026-12-04: Claude picked a style for 8.93% CTR on 56 impressions."""
+    runner = FakeRunner(BRIEF)
+    studio = _brief_studio(tmp_path, runner)
+    styles = studio.styles
+    studio.styles = lambda: {**styles(), "performance": {
+        "median_wti": 266.3, "measured_videos": 8, "styles": {"minimal_pulse": {
+            "ratio": 1.08, "videos": 1, "impressions": 56, "wti": 1411.0,
+            "double_down": False}}}}
+    studio.start_options()
+    (call,) = runner.calls
+    assert "style_scores" in call["prompt"] and '"impressions": 56' in call["prompt"]
+    assert "never by one video's click-through rate" in call["system"]
+
+
 def test_the_brief_survives_a_restart(tmp_path: Path) -> None:
     runner = FakeRunner(BRIEF)
     studio = _brief_studio(tmp_path, runner)

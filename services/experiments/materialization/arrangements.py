@@ -41,6 +41,9 @@ listening/embedding QA remains necessary.
   (lead, texture, energy shape) combinations of the sub-style's recent videos (channel
   memory, ``avoid``), still deterministic given that history; when every pair of a lead
   is taken, only the package's own rule applies.
+* **Background, not a song (v11, owner 2026-12-04).** A focus track's harmony and
+  arrangement arc come from focus-only sets (no melody-first opening, no lead entry or
+  lift), and a busy groove becomes a calm one, as for an ambient track.
 """
 from __future__ import annotations
 
@@ -48,7 +51,7 @@ import hashlib
 from collections.abc import Collection, Sequence
 from typing import Any, Final
 
-ARRANGEMENT_VERSION: Final[str] = "p3-album-contrast-v10"
+ARRANGEMENT_VERSION: Final[str] = "p3-album-contrast-v11"
 _PATTERNS: Final[tuple[tuple[str, str, str, str], ...]] = (
     ("syncopated offbeat accents", "short ascending question phrases", "sparse sustained voicings", "minimal opening, gradual layers"),
     ("straight laid-back pulse", "long descending legato lines", "moving inner voices", "melody-first opening, sparse ending"),
@@ -74,6 +77,20 @@ _FOCUS_MELODIES: Final[tuple[str, ...]] = (
     "few notes over sustained chords", "quiet fragments that fade into the pads",
 )
 """Melodic motion for focus tracks: present but never the thing the listener notices."""
+_FOCUS_HARMONIES: Final[tuple[str, ...]] = (
+    "sparse sustained voicings", "pedal harmony with subtle color changes",
+    "slow harmonic rhythm", "open intervals and delayed resolutions",
+    "two chords gently alternating", "long held pad chords",
+)
+"""Harmonic motion for focus tracks (v11): slow and static, nothing that pulls ahead."""
+_FOCUS_ARCS: Final[tuple[str, ...]] = (
+    "pads and texture first, motif enters softly later", "minimal opening, gradual layers",
+    "textural introduction, steady middle, quiet ending", "even level throughout, no lift",
+    "gradual thinning toward the ending", "slow fade in, slow fade out",
+)
+"""Arrangement arcs for focus tracks (v11). The general patterns' "melody-first opening",
+"delayed lead entry, late lift" and "instrumental break midway" put a melody or an event
+in front of the listener (owner, 2026-12-04: a focus track sounded like a song)."""
 
 FOCUS_MOODS: Final[tuple[str, ...]] = ("focused", "calm", "dreamy", "hopeful", "uplifting")
 """The focus identity's moods (ADR-0044; the templates' ``mood_limits``)."""
@@ -495,6 +512,10 @@ def arrangement_direction(
         direction["rhythmic_feel"] = _pick(palette["groove"], "groove", turn)
     if (genre or "").lower() == "focus_electronic":  # background music (v7)
         direction["melodic_motion"] = _pick(_FOCUS_MELODIES, "melody", turn)
+        direction["harmonic_motion"] = _pick(_FOCUS_HARMONIES, "melody", turn + 2)
+        direction["arrangement_arc"] = _pick(_FOCUS_ARCS, "melody", turn + 3)
+        if "groove" not in palette and direction["rhythmic_feel"] in _BUSY_GROOVES:
+            direction["rhythmic_feel"] = _CALM_GROOVES[turn % len(_CALM_GROOVES)]
         direction["mix_balance"] = FOCUS_MIX
         direction["avoid"] = FOCUS_AVOID
         # each song its own character (v9)
