@@ -239,6 +239,8 @@ def test_generate_plans_executes_and_exports_every_candidate() -> None:
         if request.url.path == "/music/plans":
             return httpx.Response(200, json={"plan_id": "plan-1"})
         if request.url.path.endswith("/execute"):
+            # a song import can take minutes: not the 30 s phase default
+            assert request.extensions["timeout"]["read"] == HttpPhaseSteps.EXECUTE_TIMEOUT_SECONDS
             return httpx.Response(200, json={"status": "completed",
                                              "candidates": [{"candidate_id": "c-1"}],
                                              "external_writes": [receipt]})

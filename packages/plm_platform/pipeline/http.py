@@ -259,6 +259,10 @@ class HttpPhaseSteps(ReleaseSteps, OutcomeSteps):
 
     # -- generate: P4 plan + execute per track spec, export each candidate to P5 -----------
 
+    EXECUTE_TIMEOUT_SECONDS: Final[float] = 300.0
+    """One P4 execute may import and check a long song file; the 30 s phase default
+    timed out the first song of run 59f18b9e three times (2026-12-04)."""
+
     async def generate(self, request: StepRequest) -> StepResult:
         return await asyncio.to_thread(self._generate, request)
 
@@ -304,7 +308,8 @@ class HttpPhaseSteps(ReleaseSteps, OutcomeSteps):
                 try:
                     run = p4.post(f"/music/plans/{plan_id}/execute",
                                   idempotency_key=execute_key, body=spec,
-                                  params=None if provider is None else {"provider": provider})
+                                  params=None if provider is None else {"provider": provider},
+                                  timeout_seconds=self.EXECUTE_TIMEOUT_SECONDS)
                 except ExternalWriteRefused as refusal:
                     if refusal.hold_reason_code != MANUAL_AUDIO_HOLD_REASON:
                         raise
