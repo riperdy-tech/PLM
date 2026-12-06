@@ -335,3 +335,18 @@ Tracklist:
 ```
 
 </details>
+
+## The two old lo-fi videos (owner-approved, text only)
+
+`aqTf6gzjsNI` "Rainy Day Tapes" and `lPYmaPHPQr4` "Midnight Rain & Rhodes" stay public
+(their public watch hours keep counting toward the Partner Program threshold). Only
+removals were made; old text is in `data/backups/youtube-snippets-2026-12-06.json`.
+
+- Titles: " [Full Album]" removed from both.
+- Descriptions: the "Produced & curated autonomously by Rhodes & Rain Records." line
+  removed from both; in `lPYmaPHPQr4`, "deep sleep, " removed from the "Perfect for ..."
+  line and `#sleepbeats` removed from the hashtags.
+- Tags: `sleep beats` removed from `lPYmaPHPQr4`.
+
+Both re-read from YouTube and match. They are still lo-fi and off-brand for the focus
+channel; nothing else (thumbnails, privacy, video) changed.
