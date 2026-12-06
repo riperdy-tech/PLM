@@ -176,3 +176,16 @@ def test_track_names_never_repeat_within_a_playlist() -> None:
     names = track_names(ids)
     assert len(set(names)) == len(ids)
     assert track_names(ids) == names
+
+
+def test_track_names_never_repeat_a_name_another_video_shows() -> None:
+    """Owner 2026-12-06: five names repeated across seven videos. A name the channel
+    already shows is never given to another song; a song shown before keeps its name."""
+    ids = [f"cand_{n:03d}" for n in range(30)]
+    fresh = track_names(ids)
+    taken = {fresh[0]: "cand_other", fresh[1]: ids[1], "Old Name": "cand_old"}
+    names = track_names(ids, taken)
+    assert names[1] == fresh[1]  # shown before for this song: kept
+    assert fresh[0] not in names  # another song's name: skipped
+    assert len(set(names)) == len(ids)
+    assert track_names(ids, taken) == names

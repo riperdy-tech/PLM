@@ -156,6 +156,7 @@ def assemble_media_package(
     catalog_loader: Callable[[], Sequence[CatalogAlbum]] | None = None,
     song_history_loader: Callable[[], Sequence[PastVideo] | None] | None = None,
     variation_loader: Callable[[], Sequence[CatalogAlbum]] | None = None,
+    track_name_loader: Callable[[], Mapping[str, str]] | None = None,
     variation_policy: VariationPolicy = DEFAULT_VARIATION_POLICY,
     before_render: Callable[[str, str, str], str] | None = None,
     render_attempt: int = 1,
@@ -180,7 +181,8 @@ def assemble_media_package(
     song-level sound warning (``None`` from it: the history could not be read).
     ``variation_loader`` gives the upload variation check its history (the service:
     channel memory, the brand's uploads and runs in flight); without it the catalog's
-    packages are compared, as before.
+    packages are compared, as before. ``track_name_loader`` gives the song names the
+    brand's videos already show (name -> song id), which no other song gets.
     ``sequencing_policy`` and ``song_contrast_policy`` carry a tuned sound policy's
     thresholds when one is loaded (:mod:`..playlist.sound_policy`).
     """
@@ -214,6 +216,7 @@ def assemble_media_package(
         transition_duration_seconds=transition_duration_seconds,
         policy=sequencing_policy,
         session_compilation=session_compilation,
+        taken_names=track_name_loader() if track_name_loader is not None else None,
         now=planned_at,
     )
     playlist_session = playlist_res.session

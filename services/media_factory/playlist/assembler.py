@@ -148,6 +148,7 @@ def assemble_playlist(
     transition_duration_seconds: float = 2.0,
     policy: SequencingPolicy = DEFAULT_SEQUENCING_POLICY,
     session_compilation: bool = False,
+    taken_names: Mapping[str, str] | None = None,
     now: datetime,
 ) -> PlaylistAssemblerResult:
     """Assemble a cleared, sequenced playlist session from P5 manifests.
@@ -155,7 +156,8 @@ def assemble_playlist(
     ``features`` holds the measured features of every manifest's track (by candidate
     id); a track without a features record is refused rather than scored as anything.
     ``duration_range`` is P3's declared playlist range; the session records its midpoint
-    as the requested duration (R5).
+    as the requested duration (R5). ``taken_names``: the names the brand's earlier videos
+    show, name -> song id (:func:`.track_names.track_names`).
     """
     lineage = check_clearance(manifests, session_compilation=session_compilation)
     missing = [m.candidate_id for m in manifests if m.candidate_id not in features]
@@ -200,7 +202,7 @@ def assemble_playlist(
         else transition_duration_seconds
     playlist_tracks: list[PlaylistTrack] = []
     cursor = 0.0
-    names = track_names([m.candidate_id for m in ordered])
+    names = track_names([m.candidate_id for m in ordered], taken_names)
     for pos, manifest in enumerate(ordered):
         start = cursor + (offset if pos else 0.0)
         end = start + manifest.measured_duration_seconds

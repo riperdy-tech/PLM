@@ -23,20 +23,52 @@ from ..domain.models import Chapter, PlaylistTrack
 from .localization import localize
 from .packaging import ACTIVITIES, choose_titles, genre_for, scene_for, series_for
 
-__all__ = ["HASHTAGS", "TITLE_MAX_CHARS", "MetadataCompilationResult",
-           "compile_metadata_and_chapters", "duration_phrase"]
+__all__ = ["SECOND_LINES", "TITLE_MAX_CHARS", "MetadataCompilationResult",
+           "compile_metadata_and_chapters", "duration_phrase", "hashtags_for"]
 
 TITLE_MAX_CHARS = 100
 """YouTube's title limit."""
 
-HASHTAGS = "#focusmusic #studymusic #deepwork"
-"""At most three (YouTube shows the first three above the title)."""
+_HASHTAG_POOL = ("#studymusic", "#deepwork", "#codingmusic", "#concentrationmusic",
+                 "#workmusic", "#instrumentalmusic", "#productivitymusic")
+"""The two hashtags after ``#focusmusic`` come from here, picked per video (at most three:
+YouTube shows the first three above the title)."""
+
+SECOND_LINES = (
+    ("No lyrics and no vocals, a soft steady pulse in the background: focus music for "
+     "work, studying and late-night concentration."),
+    ("Instrumental from start to finish, so nothing pulls your attention from the page or "
+     "the code."),
+    ("No vocals anywhere: an even, unhurried backdrop for long stretches of reading, "
+     "writing or study."),
+    "Steady and wordless, mixed to sit under your thoughts rather than in front of them.",
+    ("Built for work sessions: no singing, no sudden drops, just a calm pulse to keep you "
+     "moving."),
+    ("Put it on, start the timer and let it carry a full session of focused work, with no "
+     "lyrics to follow."),
+    "Wordless background music for the hours when the task needs all of your attention.",
+    ("A calm, vocal-free soundtrack for studying, programming and getting the hard part "
+     "done."),
+)
+"""The description's second line, picked per video: one fixed sentence under every video
+read as a template (YouTube's inauthentic-content policy, owner 2026-12-06). The Studio's
+director replaces lines 1 and 2 with Claude's own when it can."""
 
 _TAGS = ("focus music", "study music", "music for studying", "concentration music",
          "deep work music", "coding music", "background music for work",
          "instrumental music no lyrics")
 """Search phrases seen in YouTube's autocomplete (2026-11-03); tags carry little weight,
 so they repeat the title's words rather than add new claims."""
+
+
+def _pick(seed: str, kind: str, options: tuple[str, ...], count: int) -> list[str]:
+    return sorted(options, key=lambda o: hashlib.sha256(
+        f"{seed}:{kind}:{o}".encode()).digest())[:count]
+
+
+def hashtags_for(seed: str) -> str:
+    """``#focusmusic`` and two more from :data:`_HASHTAG_POOL`, the same for one seed."""
+    return " ".join(["#focusmusic", *_pick(seed, "hashtags", _HASHTAG_POOL, 2)])
 
 
 def duration_phrase(seconds: float) -> str:
@@ -149,12 +181,11 @@ def compile_metadata_and_chapters(
     description = "\n".join((
         (f"{scene}: {length.lower()} of calm instrumental {genre.lower()} for "
          f"{first.lower()}, {second.lower()} and {third.lower()}."),
-        ("No lyrics and no vocals, a soft steady pulse in the background: focus music for "
-         "work, studying and late-night concentration."),
+        _pick(seed, "line2", SECOND_LINES, 1)[0],
         "",
         f"Tracklist:\n{chapter_block}",
         "",
-        HASHTAGS,
+        hashtags_for(seed),
     ))
     # The same translations ride on every candidate: YouTube shows them only to viewers
     # of that language, and Test & Compare tests the English title (ADR-0045).

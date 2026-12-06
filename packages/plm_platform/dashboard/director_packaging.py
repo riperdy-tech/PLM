@@ -16,8 +16,14 @@ description line is checked by :func:`line_problem`; only lines 1 and 2 are ever
 
 Stored once in ``<director folder>/packaging/<package>.json`` (with P6's titles and lines
 as the template, model, time and Claude's review); any failure stores the reason and the
-review keeps P6's text. The review card shows the accepted titles and lines as choices;
-the owner's pick goes through the review's text edit, so P6 stores it and checks it again.
+review keeps P6's text. The review card shows the accepted titles as choices; the owner's
+pick goes through the review's text edit, so P6 stores it and checks it again.
+
+Accepted description lines go in at once (owner 2026-12-06: the lines were offered but
+never picked, so every video kept P6's template text, which reads as mass-produced under
+YouTube's inauthentic-content policy), through the same text edit, unless the description
+no longer opens with P6's lines (the owner edited it first) or the package left the
+review. The card says so and offers P6's lines back.
 
 **Thumbnail prompts.** :func:`art_context` adds to the thumbnail director's brief what
 channel memory knows of the last thumbnails (style, world, title, CTR) and the owner's
@@ -296,7 +302,10 @@ def _brief(studio: Studio, case: Mapping[str, Any], package_id: str,
 
 
 def _job(director: Director, key: str, path: Path,
-         prepare: Callable[[], PackagingBrief]) -> None:
+         prepare: Callable[[], PackagingBrief],
+         apply: Callable[[list[str], list[str]], str | None] | None = None) -> None:
+    """``apply(template lines, Claude's lines)`` puts accepted lines in the description;
+    it returns why it did not (``None``: done)."""
     began = time.monotonic()
     brief: PackagingBrief | None = None
     try:
@@ -324,12 +333,20 @@ def _job(director: Director, key: str, path: Path,
         else:
             lines_refused = next((f"line {n + 1} {p}" for n, line in enumerate(cleaned)
                                   if (p := line_problem(line))), None)
+        not_applied: str | None = "not tried"
+        if lines_refused is None and apply is not None:
+            try:
+                not_applied = apply(brief.lines, cleaned)
+            except Exception as exc:  # noqa: BLE001 - the lines stay a choice
+                not_applied = f"{type(exc).__name__}: {exc}"[:300]
         record = {"written_by": "claude" if accepted or lines_refused is None else "template",
                   "model": reply.model or director.model,
                   "at": director.clock.now().isoformat(), "titles": accepted,
                   "refused": refused,
                   "description_lines": cleaned if lines_refused is None else None,
                   "lines_refused": lines_refused,
+                  "lines_applied": lines_refused is None and not_applied is None,
+                  "lines_not_applied": None if lines_refused is not None else not_applied,
                   "review": " ".join(str(reply.answer.get("review") or "").split())[:600],
                   "reason": None,
                   "template": {"titles": brief.titles, "description_lines": brief.lines}}
@@ -359,12 +376,34 @@ def _job(director: Director, key: str, path: Path,
 
 def _view(record: Mapping[str, Any], description: str) -> dict[str, Any]:
     lines = record.get("description_lines")
+    template = (record.get("template") or {}).get("description_lines")
+    long_enough = len(description.split("\n")) > 2
     return {"state": "ready",
             **{k: record.get(k) for k in ("written_by", "titles", "refused",
                                           "description_lines", "lines_refused", "review",
-                                          "model", "at", "reason")},
+                                          "model", "at", "reason", "lines_applied",
+                                          "lines_not_applied")},
             "description": (with_lines(description, lines)
-                            if lines and len(description.split("\n")) > 2 else None)}
+                            if lines and long_enough else None),
+            "template_lines": template,
+            "template_description": (with_lines(description, template)
+                                     if template and long_enough else None)}
+
+
+def _apply_lines(studio: Studio, case_id: str, package_id: str, template: list[str],
+                 lines: list[str]) -> str | None:
+    """Claude's two lines in the package's description through the review's text edit;
+    why not (``None``: done)."""
+    pkg = studio.package(package_id)
+    if pkg.get("status") != "ready_for_publish":
+        return "the video left the review"
+    description = str(((pkg.get("metadata_candidates") or [{}])[0]).get("description") or "")
+    if description.split("\n")[:2] != list(template):
+        return "the description was changed first"
+    studio.edit_text(case_id, package_id, title=None,
+                     description=with_lines(description, lines), tags=None,
+                     note="Claude's description lines put in (P6's lines offered back)")
+    return None
 
 
 def review_choices(studio: Studio, case: Mapping[str, Any], package_id: str,
@@ -379,8 +418,11 @@ def review_choices(studio: Studio, case: Mapping[str, Any], package_id: str,
     record = read_once(path)
     if record is None and pkg.get("status") == "ready_for_publish":
         director, key = studio.director, f"packaging:{package_id}"
+        case_id = str(case.get("case_id"))
         start_once(director, key, lambda: _job(
-            director, key, path, lambda: _brief(studio, case, package_id, pkg)))
+            director, key, path, lambda: _brief(studio, case, package_id, pkg),
+            lambda template, lines: _apply_lines(studio, case_id, package_id, template,
+                                                 lines)))
         record = read_once(path)  # a job run at once (tests) has already stored it
         if record is None:
             return {"state": "thinking"} if director.writing(key) else None

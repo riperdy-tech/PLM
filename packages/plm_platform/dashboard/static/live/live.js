@@ -533,8 +533,14 @@ function packagingChoices(r, p) {
     (d.titles || []).map((t, i) => h('div', { class: 'row-actions' }, h('span', { class: 'prompt' }, t),
       editable ? actionButton('Use this title', 'btn', () => postJson(url, {
         package_id: p.media_package_id, title: t, note: `Claude's title ${'ABC'[i]} chosen` })) : null)),
-    d.description_lines ? h('div', {},
+    d.description_lines && d.lines_applied ? h('div', {},
+      h('strong', {}, "Claude's first two description lines are in the description now (owner 2026-12-06)"),
+      d.template_lines ? h('div', { class: 'prompt' }, `P6's lines were:\n${d.template_lines.join('\n')}`) : null,
+      editable && d.template_description ? h('div', { class: 'row-actions' }, actionButton("Use P6's lines instead", 'btn', () => postJson(url, {
+        package_id: p.media_package_id, description: d.template_description, note: "P6's description lines put back" }))) : null) : null,
+    d.description_lines && !d.lines_applied ? h('div', {},
       h('strong', {}, "Claude's first two description lines (the tracklist and the rest stay)"),
+      d.lines_not_applied ? h('p', { class: 'muted' }, `Not put in by itself: ${d.lines_not_applied}`) : null,
       h('div', { class: 'prompt' }, d.description_lines.join('\n')),
       editable && d.description ? h('div', { class: 'row-actions' }, actionButton('Use these lines', 'btn', () => postJson(url, {
         package_id: p.media_package_id, description: d.description, note: "Claude's description lines chosen" }))) : null) : null,

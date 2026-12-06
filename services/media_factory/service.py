@@ -37,6 +37,7 @@ from .rendering.assembler import (
 )
 from .rendering.profiles import render_profile
 from .rendering.renderer import RENDER_VERSION
+from .storage.channel_track_names import channel_track_names
 from .storage.render_claims import (
     RecoveryEvidenceKind,
     claim_queued_render_job,
@@ -207,6 +208,7 @@ def assemble_and_persist(session: Session, backend: MediaBackend,
             # flight, never a cancelled run's package (variety plan 2026-11-28 §1.1).
             variation_loader=lambda: history_from_memory(
                 load_channel_memory(session, brand_id=request.brand_id)),
+            track_name_loader=lambda: channel_track_names(session, request.brand_id),
             variation_policy=variation_policy(configured_windows()),
             before_render=_before_render if render_session_factory is not None else None,
             render_attempt=recovery_attempt,

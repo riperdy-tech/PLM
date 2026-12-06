@@ -271,12 +271,71 @@ def test_the_owners_pick_goes_through_p6s_edit(tmp_path: Path) -> None:
 
     studio.edit = edit
     shown = _choices(studio)
+    edits.clear()  # Claude's lines went in by themselves (the next test)
     studio.edit_text("case_review", PKG, title=shown["titles"][1], description=None,
                      tags=None, note="Claude's title B chosen")
     studio.edit_text("case_review", PKG, title=None, description=shown["description"],
                      tags=None, note="Claude's description lines chosen")
     assert edits[0] == (PKG, {"title": GOOD[1], "description": None, "tags": None})
     assert edits[1][1]["description"].split("\n")[2:] == TAIL
+
+
+def _recording(studio: Any) -> list[tuple[str, dict[str, Any]]]:
+    edits: list[tuple[str, dict[str, Any]]] = []
+
+    def edit(package_id: str, changes: dict[str, Any]) -> dict[str, Any]:
+        edits.append((package_id, changes))
+        return {}
+
+    studio.edit = edit
+    return edits
+
+
+def test_claudes_description_lines_go_in_at_once(tmp_path: Path) -> None:
+    """Owner 2026-12-06: the lines were offered but never picked, so every video kept
+    P6's template text. Accepted lines now go in through P6's edit; P6's come back as
+    the option."""
+    studio = _wired(tmp_path, FakeRunner(_answer()))
+    edits = _recording(studio)
+    shown = _choices(studio)
+    assert edits == [(PKG, {"title": None, "description": with_lines(DESCRIPTION, LINES),
+                            "tags": None})]
+    assert shown["lines_applied"] is True and shown["lines_not_applied"] is None
+    assert shown["template_lines"] == DESCRIPTION.split("\n")[:2]
+    assert shown["template_description"] == DESCRIPTION
+    notes = json.loads((tmp_path / "studio-notes.json").read_text(encoding="utf-8"))
+    assert any("Claude's description lines put in" in n["note"] for n in notes)
+    _choices(studio)
+    assert len(edits) == 1  # stored once: never put in again
+
+
+def test_an_owner_edit_first_keeps_the_owners_description(tmp_path: Path) -> None:
+    jobs: list[Any] = []
+    studio = _wired(tmp_path, FakeRunner(_answer()))
+    studio.director.spawn = jobs.append
+    edits = _recording(studio)
+    assert _choices(studio) == {"state": "thinking"}
+    studio.package = _package(description="\n".join(["The owner's own line.", "Another.",
+                                                     *TAIL]))
+    jobs[0]()
+    shown = _choices(studio)
+    assert edits == []
+    assert shown["lines_applied"] is False
+    assert shown["lines_not_applied"] == "the description was changed first"
+    assert shown["description_lines"] == LINES  # still offered as a choice
+
+
+def test_a_refused_edit_leaves_the_lines_as_a_choice(tmp_path: Path) -> None:
+    studio = _wired(tmp_path, FakeRunner(_answer()))
+
+    def refuse(package_id: str, changes: dict[str, Any]) -> dict[str, Any]:
+        raise ValueError("description_invalid")
+
+    studio.edit = refuse
+    shown = _choices(studio)
+    assert shown["lines_applied"] is False
+    assert "description_invalid" in shown["lines_not_applied"]
+    assert shown["description"] == with_lines(DESCRIPTION, LINES)
 
 
 # -- the thumbnail director's brief (§2.4) ---------------------------------------------------

@@ -26,7 +26,11 @@ from media_factory.artwork.generator import (
 )
 from media_factory.domain.models import PlaylistTrack
 from media_factory.errors import MediaAssemblyError
-from media_factory.metadata.compiler import HASHTAGS, compile_metadata_and_chapters
+from media_factory.metadata.compiler import (
+    SECOND_LINES,
+    compile_metadata_and_chapters,
+    hashtags_for,
+)
 from media_factory.metadata.packaging import (
     DEFAULT_GENRE,
     GENRES,
@@ -206,14 +210,35 @@ def test_titles_lead_with_function_and_genre_and_state_the_length() -> None:
         assert meta["category_id"] == "10"
         lines = meta["description"].split("\n")
         assert lines[0].startswith(f"{scene}: 2 hours of calm instrumental retro synth for ")
-        assert lines[1].startswith("No lyrics and no vocals")
+        assert lines[1] in SECOND_LINES
         assert "00:00 - Amber Circuit" in meta["description"]
         for owner_cut in ("Music:", "Visuals:", "Notice:", "Curated by", "Series:"):
             assert owner_cut not in meta["description"]
-        assert lines[-2:] == ["", HASHTAGS] and len(HASHTAGS.split()) <= 3
+        assert lines[-2:] == ["", hashtags_for("mpkg_1")]
+        assert len(lines[-1].split()) == 3 and lines[-1].startswith("#focusmusic ")
     assert [c["title"] for c in res.chapters] == ["Amber Circuit", "Quiet Lattice",
                                                   "Linear Draft"]
     assert [t["title"] for t in res.tracklist] == [c["title"] for c in res.chapters]
+
+
+def test_description_line_two_and_hashtags_vary_between_videos() -> None:
+    """Owner 2026-12-06: one fixed second line and the same hashtags under every video
+    read as a template (YouTube's inauthentic-content policy); each video picks its own,
+    and the same package keeps its own."""
+    tracks = _tracks((0.0, 2400.0), (2398.0, 4800.0), (4798.0, 7200.0))
+
+    def tail(seed: str) -> tuple[str, str]:
+        res = compile_metadata_and_chapters(
+            tracks=tracks, brand_name="Longform Signal", playlist_concept="x",
+            visual_world="rainy_night_desk", subgenre="restrained_retro_future", seed=seed)
+        lines = res.metadata_candidates[0]["description"].split("\n")
+        return lines[1], lines[-1]
+
+    seen = {tail(f"mpkg_{n}") for n in range(12)}
+    assert len({line for line, _ in seen}) >= 4 and len({tags for _, tags in seen}) >= 4
+    assert tail("mpkg_3") == tail("mpkg_3")
+    for line in SECOND_LINES:
+        assert len(line) <= 250 and "#" not in line
 
 
 def _words(title: str) -> set[str]:
