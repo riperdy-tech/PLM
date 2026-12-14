@@ -567,8 +567,11 @@ class Studio:
             context["videos"] = direction.video_rows(rows, self._performance(rows),
                                                      labels=STYLE_LABELS)
             context["channel_median"] = direction.channel_median(rows)
-        context["bounds"] = direction.brief_bounds(rows, self.windows, available)
         scores = (found.get("performance") or {}).get("styles")
+        # Owner 2026-12-14: Claude's brief never suggests a retired style.
+        available = [s for s in available
+                     if not ((scores or {}).get(s) or {}).get("retired")] or available
+        context["bounds"] = direction.brief_bounds(rows, self.windows, available)
         if scores:  # owner 2026-12-04: a pick on one video's raw CTR (56 impressions)
             context["style_scores"] = {
                 STYLE_LABELS.get(name, name): {**score, "id": name}
@@ -2163,7 +2166,8 @@ def build_studio(platform: Any, live: Any, actions: ExceptionActions, apis: Any,
                     "measured_videos": performance.measured_videos,
                     "styles": {name: {"ratio": round(score.ratio, 2), "videos": score.videos,
                                       "impressions": score.impressions, "wti": score.wti,
-                                      "double_down": score.double_down}
+                                      "double_down": score.double_down,
+                                      "retired": score.retired}
                                for name, score in performance.styles.items()}}}
 
     return Studio(paths=StudioPaths.from_env(dotenv_path=dotenv_path), actions=actions,

@@ -59,6 +59,7 @@ __all__ = [
     "FIRST_WEEK_DAYS",
     "MIN_AGE_DAYS",
     "PRIOR_VARIANCE",
+    "RETIRE_AFTER_VIDEOS",
     "VIDEO_VARIANCE",
     "WEIGHT",
     "ChannelPerformance",
@@ -85,6 +86,10 @@ WEIGHT: Final[float] = 0.15
 moves a mean at most 0.2 either side of 0.5). Large enough to decide between arms of
 similar market evidence, not enough to override a clear market or bandit lead."""
 DOUBLE_DOWN: Final[str] = "double_down"
+RETIRE_AFTER_VIDEOS: Final[int] = 3
+"""Videos past their first week a sub-style needs before it can be retired (owner
+2026-12-14): retired when even the upper end of its score (one standard deviation above
+the mean) is below the channel's median. Automatic no longer picks it; the owner still can."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,6 +126,15 @@ class StyleScore:
     wti: float | None
     """Impression-weighted watch minutes per 1,000 impressions of its videos."""
     double_down: bool
+    settled_videos: int = 0
+    """Its videos past their first week (counted fully)."""
+
+    @property
+    def retired(self) -> bool:
+        """Clearly below the channel after :data:`RETIRE_AFTER_VIDEOS` settled videos (a
+        style the last verdict says to double down on is never retired)."""
+        return (self.settled_videos >= RETIRE_AFTER_VIDEOS and not self.double_down
+                and self.mean + math.sqrt(self.variance) < 0.0)
 
     @property
     def ratio(self) -> float:
@@ -138,6 +152,10 @@ class ChannelPerformance:
     @property
     def double_down(self) -> frozenset[str]:
         return frozenset(s for s, score in self.styles.items() if score.double_down)
+
+    @property
+    def retired(self) -> frozenset[str]:
+        return frozenset(s for s, score in self.styles.items() if score.retired)
 
     def score(self, subgenre: str) -> StyleScore:
         """A sub-style's score; the prior for one never measured."""
@@ -180,7 +198,8 @@ def score_styles(videos: Iterable[MeasuredVideo]) -> ChannelPerformance:
             subgenre=subgenre, videos=len(group), impressions=impressions,
             mean=weighted / precision, variance=1.0 / precision,
             wti=None if wti is None else round(wti, 1),
-            double_down=newest.verdict == DOUBLE_DOWN)
+            double_down=newest.verdict == DOUBLE_DOWN,
+            settled_videos=sum(v.age_days >= FIRST_WEEK_DAYS for v in group))
     return ChannelPerformance(median_wti=round(median(v.wti for v in measured), 1),
                               measured_videos=len(measured), styles=styles,
                               median_first_week_minutes=round(base, 1))
@@ -189,12 +208,12 @@ def score_styles(videos: Iterable[MeasuredVideo]) -> ChannelPerformance:
 def style_bonus(performance: ChannelPerformance, subgenres: Iterable[str],
                 rng: random.Random) -> dict[str, float]:
     """One posterior draw per sub-style (sorted, so the stream is stable), as an amount
-    to add to the draw of each of its arms."""
+    to add to the draw of each of its arms; a retired sub-style gets the full penalty."""
     bonus: dict[str, float] = {}
     for subgenre in sorted(set(subgenres)):
         score = performance.score(subgenre)
         draw = rng.gauss(score.mean, math.sqrt(score.variance))
-        bonus[subgenre] = WEIGHT * max(-1.0, min(1.0, draw))
+        bonus[subgenre] = -WEIGHT if score.retired else WEIGHT * max(-1.0, min(1.0, draw))
     return bonus
 
 
@@ -202,8 +221,10 @@ def thompson_pick(performance: ChannelPerformance, candidates: Iterable[str],
                   rng: random.Random) -> str:
     """The candidate (non-empty) with the highest posterior draw (sorted, so the stream is
     stable): a style proven above the channel's median wins most often, one below it
-    loses to styles never tried, which are drawn from the prior (exploration)."""
+    loses to styles never tried, which are drawn from the prior (exploration). A retired
+    sub-style is left out while another candidate remains."""
     ordered = sorted(set(candidates))
+    ordered = [s for s in ordered if not performance.score(s).retired] or ordered
     draws = {}
     for subgenre in ordered:
         score = performance.score(subgenre)

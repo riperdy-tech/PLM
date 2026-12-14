@@ -654,18 +654,21 @@ function startCard(s) {
   // Owner 2026-11-23: the length is typed in whole minutes; P3 plans 5 minutes either side.
   const [minMinutes, maxMinutes] = s.minutes_range || [20, 120];
   const keepLength = lengthSelect ? lengthSelect.value : '90';
-  // Owner 2026-12-04: the automatic pick weighs each style's YouTube results (watch
-  // minutes per 1,000 impressions vs the channel's median); each style says what it earned.
+  // Owner 2026-12-04: the automatic pick weighs each style's YouTube results (first-week
+  // watch minutes vs the channel's median); each style says what it earned.
   const perf = styles.performance || {};
   const results = (id) => {
     const p = (perf.styles || {})[id];
     if (!p) return perf.measured_videos ? ' — no YouTube results yet' : '';
+    if (p.retired) {  // owner 2026-12-14: Automatic skips it; a manual pick still can
+      return ` — retired: below channel average after ${p.videos} videos (${p.ratio}x), Automatic skips it`;
+    }
     const word = p.ratio >= 1.15 ? 'above' : p.ratio <= 0.87 ? 'below' : 'near';
     return ` — ${word} channel average (${p.ratio}x, ${p.videos} video${p.videos === 1 ? '' : 's'},`
       + ` ${p.impressions} impressions)${p.double_down ? ', double down' : ''}`;
   };
   const autoLabel = perf.measured_videos
-    ? `Automatic: favour styles that did well on YouTube, skip the last ${s.style_memory || 3} videos' styles`
+    ? `Automatic: favour styles that did well on YouTube, skip the last ${s.style_memory || 3} videos' styles and retired ones`
     : `Automatic: skip the last ${s.style_memory || 3} videos' styles (no YouTube results yet)`;
   styleSelect = h('select', { 'data-keep': '1' },
     h('option', { value: '' }, autoLabel),

@@ -76,3 +76,14 @@ On the 2026-12-14 data (median 22.2 first-week minutes, 9 measured videos):
 downtempo_synth 1.94x, ambient_breakbeat 1.37x, restrained_retro_future 0.63x.
 `median_wti` is still reported for the Studio; the score's median is
 `median_first_week_minutes`.
+
+## Amendment 2026-12-14: retire a style that keeps losing
+
+The owner asked whether the style list should be dynamic. The list stays fixed (seven
+of ten styles are still untried), but a style that keeps losing now drops out of the
+automatic pick: once it has 3 videos past their first week and even the upper end of its
+score (one standard deviation above the mean) is below the channel's median, it is
+retired. P3's Thompson pick leaves it out while another candidate remains, P2 gives its
+arms the full penalty (-0.15), Claude's brief is not offered it, and the Start menu marks
+it "retired". The owner can still pick it by hand. A style whose last verdict is
+double_down is never retired.

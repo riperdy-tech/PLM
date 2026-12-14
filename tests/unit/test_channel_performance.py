@@ -10,6 +10,7 @@ import pytest
 import sqlalchemy as sa
 from plm_platform.channel_memory import VideoMemory
 from plm_platform.channel_performance import (
+    DOUBLE_DOWN,
     FIRST_WEEK_DAYS,
     MIN_AGE_DAYS,
     PRIOR_VARIANCE,
@@ -18,6 +19,7 @@ from plm_platform.channel_performance import (
     load_channel_performance,
     score_styles,
     style_bonus,
+    thompson_pick,
 )
 
 NOW = datetime(2026, 12, 4, tzinfo=UTC)
@@ -155,3 +157,31 @@ def test_the_loader_is_empty_without_the_analytics_table() -> None:
     with engine.connect() as conn:
         performance = load_channel_performance(conn, brand_id="b", now=NOW, memory=[])
     assert performance.measured_videos == 0
+
+
+def test_a_style_clearly_below_the_channel_after_three_settled_videos_is_retired() -> None:
+    """Owner 2026-12-14: Automatic stops picking a style that keeps losing."""
+    others = [_video(f"o{n}", "good", 100.0, 1000) for n in range(4)]
+    weak = [_video(f"w{n}", "weak", 20.0, 300) for n in range(3)]
+    performance = score_styles([*others, *weak])
+    assert performance.score("weak").settled_videos == 3
+    assert performance.retired == frozenset({"weak"})
+    # two videos, or one still in its first week: not yet
+    assert not score_styles([*others, *weak[:2]]).retired
+    young = [*weak[:2], _video("w2", "weak", 20.0, 300, age=5)]
+    assert not score_styles([*others, *young]).retired
+    # a style the last verdict says to double down on is never retired
+    doubled = [*weak[:2], _video("w2", "weak", 20.0, 300, age=8, verdict=DOUBLE_DOWN)]
+    assert not score_styles([*others, *doubled]).retired
+
+
+def test_automatic_skips_a_retired_style_while_another_remains() -> None:
+    others = [_video(f"o{n}", "good", 100.0, 1000) for n in range(4)]
+    weak = [_video(f"w{n}", "weak", 20.0, 300) for n in range(3)]
+    performance = score_styles([*others, *weak])
+    picks = {thompson_pick(performance, ["weak", "untried"], random.Random(n))
+             for n in range(200)}
+    assert picks == {"untried"}
+    assert thompson_pick(performance, ["weak"], random.Random(0)) == "weak"
+    bonus = style_bonus(performance, ["weak"], random.Random(0))
+    assert bonus == {"weak": -WEIGHT}
