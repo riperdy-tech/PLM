@@ -291,6 +291,11 @@ _FOCUS: Final = re.compile(r"\bfocus\b", re.IGNORECASE)
 FOCUS_WITHIN: Final = 250
 """Characters from the start in which the text must say "focus" (owner 2026-12-04: the
 rewrites that left it out or buried it at the end came back as songs, not focus music)."""
+PHRASES_MAX: Final = 18
+"""Comma-separated phrases a text may have: the tool follows a short text better than a
+long one (owner 2026-12-14, after reading Suno's guides)."""
+EXCLUDE_MAX: Final = 6
+"""Items of an Exclude text that are kept (the same reason)."""
 _FOREGROUND_OPENING: Final = re.compile(
     r"\b(?:lead|solo|melod\w*|arpeggi\w*|riff|hook|theme|tune)\b", re.IGNORECASE)
 """Words that put a melody in front when they are in the text's first phrase."""
@@ -368,7 +373,11 @@ def styles_problem(text: str, facts: Facts) -> str | None:
     artist = _artist_problem(text)
     if artist:
         return artist
-    return _foreground_problem(text)
+    foreground = _foreground_problem(text)
+    if foreground:
+        return foreground
+    phrases = len([part for part in text.split(",") if part.strip()])
+    return f"has {phrases} phrases (at most {PHRASES_MAX})" if phrases > PHRASES_MAX else None
 
 
 def _foreground_problem(text: str) -> str | None:
@@ -727,15 +736,20 @@ SONGS_SYSTEM: Final = (
     "each other (lead instrument, groove, texture, arrangement) while staying inside the "
     "video's sub-style, and clearly different from the recent videos' prompts. This is "
     "background music to work to, not a song: no part may grab attention. The tool weighs "
-    "the first words most, so open every text with the song's background bed (its pads, "
-    "texture, atmosphere or scene), never with the lead instrument, a melody, an arpeggio "
-    "or a riff, and never with the genre, mood, tempo or key; do not start two songs with "
-    "the same words. Say \"focus music\" within the first three phrases. Name the lead "
-    "instrument once, after the bed, as soft and in the background; never ask for a "
-    "melody-first opening, a catchy or prominent melody, a hook or a lift. Put mood, BPM, "
-    "key and \"instrumental, no vocals\" later in the text. Name a mood only as one of the "
-    "allowed words followed by \"mood\" (never \"study mood\"). Answer only with the "
-    "requested JSON.")
+    "the first words most and follows a short text better than a long one, so write "
+    f"{PHRASES_MAX} comma-separated phrases at most, in plain words about how the music "
+    "sounds: open with the genre and \"focus music\" (do not start two songs with the "
+    "same words after them), then the mood, the background bed (pads, texture), the other "
+    "instruments, the lead instrument named once, after the bed, as soft and in the "
+    "background, the groove, then BPM, key and \"instrumental, no vocals\". No scene or "
+    "story words, and no mixing or mastering words (mix, master, headroom, peaks, "
+    "compression, levels): the tool ignores them. Never open with the lead instrument, a "
+    "melody, an arpeggio or a riff; never ask for a melody-first opening, a catchy or "
+    "prominent melody, a hook or a lift. Name a mood only as one of the allowed words "
+    "followed by \"mood\" (never \"study mood\"). Exclude: at most "
+    f"{EXCLUDE_MAX} short items, \"vocals\" first, nothing generic (\"low quality\") and "
+    "nothing the Styles text asks for (no \"noise\" when it asks for hiss or hum). Answer "
+    "only with the requested JSON.")
 
 BRIEF_SYSTEM: Final = (
     "You advise the owner of a YouTube channel of instrumental deep-focus electronic "
@@ -1288,6 +1302,9 @@ class Director:
                 got = by_stem.get(song.stem)
                 text = " ".join(str((got or {}).get("styles") or "").split())
                 exclude = " ".join(str((got or {}).get("exclude") or "").split()) or None
+                if exclude:  # a long list is cut, not refused
+                    exclude = ", ".join([item.strip() for item in exclude.split(",")
+                                         if item.strip()][:EXCLUDE_MAX]) or None
                 if song.field != "Styles" or song.exclude is None:
                     exclude = None  # only Suno's sheet has an Exclude box
                 problem = ("no text from Claude" if not got else styles_problem(text, song.facts)

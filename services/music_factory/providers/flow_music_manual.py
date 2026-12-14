@@ -32,6 +32,7 @@ from .suno_manual import (
     SunoManualAdapter,
     SunoManualSettings,
     load_manual_settings,
+    suno_exclude,
     suno_styles,
 )
 
@@ -101,6 +102,6 @@ class FlowMusicManualAdapter(SunoManualAdapter):
         opening = ("Instrumental only, no vocals" if request.vocal_mode == "instrumental"
                    else "With vocals")
         text = f"{opening}, about {request.duration_seconds} seconds long. {suno_styles(request)}."
-        if request.negative_prompt:
-            text += f" Avoid: {request.negative_prompt}."
+        if exclude := suno_exclude(request):
+            text += f" Avoid: {exclude}."
         return [f"Prompt ({len(text)} characters; paste all of it):", text]

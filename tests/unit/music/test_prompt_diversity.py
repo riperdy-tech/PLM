@@ -23,7 +23,7 @@ from experiments.validation.engine import promote_to_validated, validate_experim
 from music_factory.domain.models import GenerationRequest
 from music_factory.generation.prompts import build_generation_prompt
 from music_factory.ingestion.p3_adapter import adapt_track_spec
-from music_factory.providers.suno_manual import STYLES_LIMIT, suno_styles
+from music_factory.providers.suno_manual import suno_styles
 from plm_contracts.seams.c2 import ProductionDirectivePayload
 
 from tests.support.seams import directive_fields
@@ -80,19 +80,20 @@ def _terms(styles: str) -> list[str]:
 def test_songs_of_one_video_open_differently_and_stay_in_identity() -> None:
     video = _video("dir_div_a", ())
     assert len(video) == 12
-    openings = [tuple(_terms(song["styles"])[:3]) for song in video]
+    # the genre opens every song (owner 2026-12-14); the song's own character follows
+    genres = {_terms(song["styles"])[0] for song in video}
+    assert len(genres) == 1 and next(iter(genres)).endswith("focus electronic"), genres
+    openings = [tuple(_terms(song["styles"])[1:4]) for song in video]
     assert len(set(openings)) == 12, openings
-    assert len({opening[0] for opening in openings}) >= 3
+    assert len({opening[1] for opening in openings}) >= 3
     for song in video:
         styles = song["styles"]
-        assert len(styles) <= STYLES_LIMIT
+        assert len(styles) <= 500 and len(_terms(styles)) <= 20, styles
         assert "instrumental, no vocals" in styles
-        assert "focus electronic" in styles and "for study focus music" in styles
         assert "_" not in styles
-        # genre, purpose and "no vocals" come after the song's own character
-        assert not styles.startswith(("focus electronic", "instrumental", "for "))
-        head = styles[:120]
-        assert "no vocals" not in head and "study" not in head
+        assert "no vocals" not in styles[:120] and "study" not in styles
+        for jargon in ("mix", "master", "headroom", "peaks", "melody-first"):
+            assert jargon not in styles, (jargon, styles)
         assert re.sub(r"\bno vocals\b", "", styles).count("vocal") == 0
         lead = str(song["direction"]["lead_instrument"]).replace("_", " ")
         assert styles.count(lead) == 1, (lead, styles)
@@ -125,7 +126,7 @@ def test_consecutive_videos_sound_different() -> None:
     assert not (combos[0] & combos[1]) and not (combos[1] & combos[2])
     textures = [{s["direction"]["texture"] for s in video} for video in videos]
     assert textures[0] != textures[1] != textures[2]
-    openings = [tuple(_terms(s["styles"])[:3]) for video in videos for s in video]
+    openings = [tuple(_terms(s["styles"])[:4]) for video in videos for s in video]
     assert len(set(openings)) == len(openings) == 36
     ranges = {(v[0]["genome"].bpm.min_bpm, v[0]["genome"].bpm.max_bpm) for v in videos}
     assert len(ranges) == 3

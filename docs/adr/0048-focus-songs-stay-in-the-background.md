@@ -43,3 +43,31 @@ focus music. A trace found four causes that stack:
 The opening check is a word list: a first phrase can still name an instrument that
 carries a tune without one of its words ("vintage string synth swell"). The system prompt
 asks for the bed first; listening is the real test.
+
+## Amendment 2026-12-14: short Styles text, genre first
+
+The owner asked whether the Suno prompts were as good as they could be. Suno's own help
+says the v6 Variety slider rewrites the style prompt unless it is 0; community guides
+agree that Suno weighs the first words most, follows 4 to 15 descriptors better than a
+long list, ignores mixing and mastering words and does best with a few exclusions. Our
+Styles text was about 850 characters and 25 phrases opening with the scene, and the
+Exclude list had about 20 items, "noise" among them while Styles asked for tape hiss.
+
+The owner decided (2026-12-14) to apply all of it, including putting the genre first
+(the scene-first order of 2026-11-27 was not a Suno expert's call):
+
+* The template Styles text (`suno_styles`) opens with the genre, then mood, texture,
+  production, instruments, the lead after them as soft and in the background, groove,
+  melodic character, energy, BPM, key and "instrumental, no vocals". Scene, energy
+  shape, harmony, arrangement, hook, structure and mixing words are left out (about 390
+  characters instead of 850).
+* The Exclude text (`suno_exclude`) is "vocals" first, without generic items, "noise" or
+  mixing words, at most 6 items.
+* The sheet tells the owner to set Variety 0, Weirdness about 40% and Style Influence
+  about 70% (the last two are community advice, not Suno's).
+* The Claude director writes at most 18 phrases, genre and "focus music" first, plain
+  sound words only; a longer text is refused (the template is used) and a longer
+  Exclude is cut to 6 items.
+
+The lead still never opens a text and is still named as soft and in the background,
+which keeps the 2026-12-04 decision that focus songs stay in the background.

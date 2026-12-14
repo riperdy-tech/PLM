@@ -18,6 +18,7 @@ from typing import Any
 import pytest
 from plm_platform.clock import FixedClock
 from plm_platform.dashboard.director import (
+    PHRASES_MAX,
     Director,
     DirectorUnavailable,
     Facts,
@@ -637,3 +638,14 @@ def test_the_listening_labels_summary_reaches_the_song_brief(
     monkeypatch.setattr(listening, "label_summary_facts",
                         lambda: {"labelled_pairs": 31, "aspects": {}})
     assert label_rules() == {"labelled_pairs": 31, "aspects": {}}
+
+
+def test_a_text_with_too_many_phrases_is_refused() -> None:
+    """Owner 2026-12-14: Suno follows a short text better than a long one."""
+    facts = Facts(bpm=84, key="D minor", moods=("focused",), seconds=180, instrumental=True)
+    short = ("downtempo synth, focus music, focused mood, warm pads, soft felt piano in the "
+             "background, 84 BPM, key of D minor, instrumental, no vocals")
+    assert styles_problem(short, facts) is None
+    long = short + ", " + ", ".join(f"soft texture {n}" for n in range(PHRASES_MAX))
+    assert styles_problem(long, facts) == (
+        f"has {len(long.split(','))} phrases (at most {PHRASES_MAX})")

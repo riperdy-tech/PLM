@@ -81,7 +81,7 @@ def test_a_prompt_change_keeps_the_name_and_the_text_first_written(tmp_path: Pat
     record = json.loads((tmp_path / f"{TRACK}.songs.json").read_text(encoding="utf-8"))
     assert record["songs"]["v1"]["prompt"] == "energy: low. groove: slow pulse"
     assert record["songs"]["v2"]["prompt"] == "energy: low. groove: other"
-    assert "groove: other" in _sheet(tmp_path) and "high energy" not in _sheet(tmp_path)
+    assert "other, low energy" in _sheet(tmp_path) and "high energy" not in _sheet(tmp_path)
     response = adapter.generate(_request("v1", prompt="energy: high"))
     assert response.audio_data == (tmp_path / f"{TRACK}-v1.wav").read_bytes()
 
@@ -178,8 +178,8 @@ def test_song_problem_is_the_check_the_studio_runs_on_save(tmp_path: Path) -> No
 
 
 def test_a_styles_text_over_suno_s_limit_is_cut_with_a_warning(tmp_path: Path) -> None:
-    phrases = [f"groove: phrase number {n} with some extra words" for n in range(40)]
-    request = _request(prompt=". ".join(phrases))
+    phrases = [f"phrase number {n} with some extra words" for n in range(40)]
+    request = _request(prompt="LOFI track. " + ". ".join(phrases))
     assert len(suno_styles(request)) > STYLES_LIMIT
     _adapter(tmp_path).awaiting_audio([request])
     lines = _sheet(tmp_path).splitlines()
