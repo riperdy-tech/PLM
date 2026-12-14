@@ -172,7 +172,7 @@ def compile_metadata_and_chapters(
         f"{seed}:{a}".encode()).digest())[:3]
     brand_slug = brand_name.lower().replace(" ", "")
     series = series_for(visual_world)
-    chosen = choose_titles(genre=genre, length=length, seed=seed, recent_titles=recent_titles,
+    chosen = choose_titles(genre=genre, seed=seed, recent_titles=recent_titles,
                            recent_skeletons=recent_skeletons)
     if not chosen:  # every format is a template fill: the variation check refuses it
         chosen = [f"Deep Work Music | {genre} for {first} & {second}"]

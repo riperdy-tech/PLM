@@ -67,6 +67,10 @@ _USE_WORDS: Final = frozenset({
     "focus", "work", "working", "study", "studying", "coding", "code", "reading",
     "writing", "programming", "concentration", "productivity", "flow"})
 _LENGTH: Final = re.compile(r"\b\d+\s*(?:hours?|hrs?|minutes?|mins?)\b", re.IGNORECASE)
+_FEATURE: Final = re.compile(r"\bno\s+(?:lyrics|vocals)\b|\binstrumental\s+only\b",
+                             re.IGNORECASE)
+_NARROW: Final = re.compile(r"\b(?:coding|code|programming|programmers?|night\s+shift)\b",
+                            re.IGNORECASE)
 _OPENING: Final = re.compile(r"\s+[|·—–-]\s+|:\s+")
 _FORMULAS: Final = (
     (re.compile(r"\bofficial\s+mix\b", re.IGNORECASE), 'uses the "Official Mix" formula'),
@@ -117,10 +121,19 @@ def title_problem(title: str, *, genre: str, conflicts: Callable[[str], Sequence
     bait = _CLICKBAIT.search(title)
     if bait:
         return f"uses a clickbait word ({bait.group(0)!r})"
+    if _LENGTH.search(title):
+        return "states the length (owner 2026-12-14: viewers see it already)"
+    feature = _FEATURE.search(title)
+    if feature:
+        return f"states a feature ({feature.group(0)!r}; owner 2026-12-14: not in titles)"
+    narrow = _NARROW.search(title)
+    if narrow:
+        return (f"names a narrow activity ({narrow.group(0)!r}); titles speak to the "
+                "widest audience")
     if not _has_genre(title, genre):
         return f"does not name the genre {genre!r}"
     if not _words(title) & _USE_WORDS:
-        return "names no use word (focus, deep work, studying, coding, reading, writing...)"
+        return "names no use word (focus, deep work, studying, reading, writing...)"
     opening = _OPENING.split(title, maxsplit=1)[0]
     if not (_has_genre(opening, genre) or _words(opening) & _USE_WORDS
             or _LENGTH.search(opening)):
@@ -167,11 +180,14 @@ def with_lines(description: str, lines: Sequence[str]) -> str:
 PACKAGING_SYSTEM: Final = (
     "You write the YouTube packaging text of one video of a channel of instrumental "
     "deep-focus electronic music for work and study: three title options (A, B, C, for "
-    "YouTube's Test & Compare) and the first two lines of its description. Titles lead "
-    "with what the video is for and what it sounds like (the function, the genre, the "
-    "length or a feature such as no vocals), never a poetic scene line or story hook "
-    "first. Every title names the given genre exactly and at least one use word (focus, "
-    "deep work, studying, coding, reading, writing, working, programming, concentration, "
+    "YouTube's Test & Compare) and the first two lines of its description. The channel's "
+    "goal is the widest audience, so titles speak to anyone who studies, works, reads or "
+    "writes: never the length (no \"2 Hours\", \"48 Minutes\"), never \"No Lyrics\", "
+    "\"No Vocals\" or \"Instrumental Only\", and never a narrow activity most viewers do "
+    "not do (coding, programming, night shift). Titles lead with what the video is for "
+    "and what it sounds like (the function and the genre), never a poetic scene line or "
+    "story hook first. Every title names the given genre exactly and at least one use "
+    "word (focus, deep work, studying, reading, writing, working, concentration, "
     "productivity, flow), has at most 100 characters, no artist names or \"in the style "
     "of\", no \"Official Mix\", \"Full Album\", volume numbers or lo-fi, no clickbait "
     "(best, ever, ultimate, secret, exclamation or question marks), no claims (Hz, "

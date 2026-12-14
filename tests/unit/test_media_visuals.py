@@ -34,6 +34,7 @@ from media_factory.metadata.compiler import (
 from media_factory.metadata.packaging import (
     DEFAULT_GENRE,
     GENRES,
+    PURPOSES,
     SCENES,
     SERIES,
     choose_titles,
@@ -182,10 +183,11 @@ def _tracks(*spans: tuple[float, float]) -> list[PlaylistTrack]:
     ]
 
 
-def test_titles_lead_with_function_and_genre_and_state_the_length() -> None:
+def test_titles_lead_with_function_and_genre_and_never_state_the_length() -> None:
     """Owner 2026-11-17, on P1's market data: titles say what the video is for and what
     it sounds like (function, the sub-style's genre, length or a feature), never a
-    poetic scene line; three candidates in different formats."""
+    poetic scene line; three candidates in different formats. Owner 2026-12-14: no
+    length, no "No Lyrics"-type feature and no narrow activity such as coding."""
     tracks = _tracks((0.0, 2400.0), (2398.0, 4800.0), (4798.0, 7200.0))
     res = compile_metadata_and_chapters(tracks=tracks, brand_name="Longform Signal",
                                         playlist_concept="focused focus_electronic for x",
@@ -196,14 +198,17 @@ def test_titles_lead_with_function_and_genre_and_state_the_length() -> None:
     a, b, c = res.metadata_candidates
     assert [m["variant_id"] for m in (a, b, c)] == ["meta_a", "meta_b", "meta_c"]
     titles = [m["title"] for m in (a, b, c)]
-    assert len(set(titles)) == 3 and any("2 Hours" in t for t in titles)
-    leads = ("Deep Work Music", "Focus Music", "Concentration Music", "2 Hours", "Retro Synth")
+    assert len(set(titles)) == 3
+    leads = ("Deep Work Music", "Focus Music", "Concentration Music", "Retro Synth",
+             *PURPOSES)
     for meta in res.metadata_candidates:
         title = meta["title"]
         assert "Retro Synth" in title and title.startswith(leads), title
         assert scene not in title and "Rainy" not in title
         assert len(title) <= 100 and "focus_electronic" not in title
-        for banned in ("Official Mix", "Full Album", "Vol.", "lofi", "Lofi", "Relaxing"):
+        for banned in ("Official Mix", "Full Album", "Vol.", "lofi", "Lofi", "Relaxing",
+                       "Hour", "Minute", "No Lyrics", "No Vocals", "Instrumental Only",
+                       "Coding", "Programming"):
             assert banned not in title
         assert "longformsignal" in meta["tags"] and 5 <= len(meta["tags"]) <= 10
         assert {"music for studying", "concentration music"} <= set(meta["tags"])
@@ -263,13 +268,12 @@ def test_no_title_is_a_template_fill_of_a_recent_one() -> None:
         recent += made
 
 
-def test_every_genre_and_length_fits_youtubes_title_limit() -> None:
+def test_every_genre_fits_youtubes_title_limit() -> None:
     for genre in (*GENRES.values(), DEFAULT_GENRE):
-        for length in ("25 Minutes", "1 Hour", "104 Minutes", "2 Hours"):
-            made = choose_titles(genre=genre, length=length, seed=genre + length)
-            assert len(made) == 3
-            for title in made:
-                assert len(title) <= 100, title
+        made = choose_titles(genre=genre, seed=genre)
+        assert len(made) == 3
+        for title in made:
+            assert len(title) <= 100, title
     tracks = _tracks((0.0, 700.0), (698.0, 1500.0))
     unknown = compile_metadata_and_chapters(tracks=tracks, brand_name="LS",
                                             playlist_concept="x", subgenre="no_such", seed="s")

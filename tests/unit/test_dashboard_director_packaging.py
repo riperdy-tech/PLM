@@ -31,14 +31,14 @@ REVIEW_HOLD = {"case_id": "case_review", "reason_code": "PUBLISH_APPROVAL_AWAITE
                "pipeline": {"run_state": "HELD", "workflow_id": "wf_1"},
                "details": {"media_package_ids": [PKG]}}
 GENRE = "Downtempo Synth"  # P6's genre of downtempo_synth (the _Store run's style)
-RECENT = "Downtempo Synth Focus Music | 2 Hours for Coding & Reading"
+RECENT = "Downtempo Synth Focus Music for Studying & Reading"
 TAIL = ["", "Tracklist:", "00:00 - T0", "01:00 - T1", "02:00 - T2", "",
         "Made with AI music tools.", "#focusmusic #deepwork"]
 DESCRIPTION = "\n".join(["Desk by a Rainy Window at Night: 2 hours of calm downtempo synth.",
                          "No lyrics and no vocals, a soft steady pulse.", *TAIL])
-GOOD = ["Downtempo Synth for Deep Focus · Night Coding Session, No Vocals",
+GOOD = ["Downtempo Synth for Deep Focus · Calm Evening Study Session",
         "Focus Music for Writing — Downtempo Synth with Warm Analog Pads",
-        "Deep Work Session: Downtempo Synth Grooves for Programming"]
+        "Deep Work Session: Downtempo Synth Grooves for Reading"]
 LINES = ["Warm downtempo synth for two hours of deep work at a rainy desk after dark.",
          "Soft analog pads and a gentle pulse for coding, reading and writing, no vocals."]
 OLD = VideoMemory(
@@ -116,19 +116,26 @@ def test_a_title_that_keeps_the_rules_is_accepted(title: str) -> None:
 
 @pytest.mark.parametrize(("title", "why"), [
     ("x" * 101, "100"),
-    ("Focus Music for Coding with Warm Pads", "genre"),
+    ("Focus Music for Studying with Warm Pads", "genre"),
     ("Downtempo Synth with Warm Analog Pads at Night", "use"),
-    ("Rainy Night in Seoul | Downtempo Synth for Coding", "open"),
-    ("Downtempo Synth for Coding | Official Mix", "official"),
-    ("Downtempo Synth for Coding | Full Album", "full album"),
+    ("Rainy Night in Seoul | Downtempo Synth for Studying", "open"),
+    ("Downtempo Synth for Studying | Official Mix", "official"),
+    ("Downtempo Synth for Studying | Full Album", "full album"),
     ("Lofi Downtempo Synth for Studying", "lo-fi"),
-    ("The Best Downtempo Synth Ever for Coding", "clickbait"),
-    ("Downtempo Synth for Coding!", "clickbait"),
+    ("The Best Downtempo Synth Ever for Studying", "clickbait"),
+    ("Downtempo Synth for Studying!", "clickbait"),
     ("40 Hz Downtempo Synth for ADHD Focus", "claim"),
     ("Downtempo Synth for Sleep and Studying", "claim"),
-    ("Downtempo Synth for Coding in the style of Tycho", "artist"),
-    ("Downtempo Synth for Coding at www.example.com", "url"),
-    ("Downtempo Synth for Coding <live>", "<"),
+    ("Downtempo Synth for Studying in the style of Tycho", "artist"),
+    ("Downtempo Synth for Studying at www.example.com", "url"),
+    ("Downtempo Synth for Studying <live>", "<"),
+    # owner 2026-12-14: the widest audience; viewers see the length already
+    ("Downtempo Synth Focus Music | 2 Hours for Studying", "length"),
+    ("Downtempo Synth for Deep Work | 48 Minutes", "length"),
+    ("Downtempo Synth for Studying, No Lyrics", "feature"),
+    ("Downtempo Synth for Deep Focus · Instrumental Only", "feature"),
+    ("Downtempo Synth for Coding & Reading", "narrow"),
+    ("Night Shift Focus | Downtempo Synth for Work", "narrow"),
 ])
 def test_a_title_that_breaks_a_rule_is_refused(title: str, why: str) -> None:
     problem = title_problem(title, genre=GENRE, conflicts=_no_conflict)
@@ -205,7 +212,7 @@ def test_claude_offers_three_titles_and_two_lines_once_per_package(tmp_path: Pat
 
 
 def test_a_title_in_a_recent_videos_format_is_refused_by_p6s_check(tmp_path: Path) -> None:
-    same_format = "Downtempo Synth Focus Music | 3 Hours for Writing & Programming"
+    same_format = "Downtempo Synth Focus Music for Writing & Working"
     runner = FakeRunner(_answer([GOOD[0], same_format, GOOD[2]]))
     studio = _wired(tmp_path, runner)
     shown = _choices(studio)
@@ -214,7 +221,7 @@ def test_a_title_in_a_recent_videos_format_is_refused_by_p6s_check(tmp_path: Pat
 
 
 def test_two_titles_alike_each_other_keep_only_the_first(tmp_path: Path) -> None:
-    runner = FakeRunner(_answer([GOOD[0], GOOD[0].replace("Coding", "Writing"), GOOD[2]]))
+    runner = FakeRunner(_answer([GOOD[0], GOOD[0].replace("Study", "Work"), GOOD[2]]))
     shown = _choices(_wired(tmp_path, runner))
     assert shown["titles"] == [GOOD[0], GOOD[2]] and "B" in shown["refused"]
 

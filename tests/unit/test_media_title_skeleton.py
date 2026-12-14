@@ -46,7 +46,7 @@ def test_titles_avoid_the_formats_of_the_last_published_titles() -> None:
     used = ["Deep Work Music | Future Garage for Coding & Studying",
             "2 Hours of Chillstep for Deep Focus · No Vocals",
             "Focus Music for Reading & Writing — Retro Synth, No Lyrics"]
-    made = choose_titles(genre="Minimal Electronic", length="2 Hours", seed="s",
+    made = choose_titles(genre="Minimal Electronic", seed="s",
                          recent_skeletons={title_skeleton(t) for t in used})
     assert len(made) == 3
     assert not {title_skeleton(t) for t in made} & {title_skeleton(t) for t in used}

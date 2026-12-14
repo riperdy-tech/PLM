@@ -9,9 +9,14 @@ Concentration...", "3 Hours of Generative Ambient for Deep Focus · ...", "Hyper
 Techno | 3 Hour Deep Work Pomodoro..."). So a title here is built from:
 
 * **the genre** of the video's sub-style, as people search for it (:data:`GENRES`);
-* **the length** (``2 Hours``, ``104 Minutes``);
-* **activities**, the words people type into YouTube search (autocomplete, 2026-11-03);
-* **a feature** listeners filter on (no vocals, no lyrics).
+* **activities**, the words people type into YouTube search (autocomplete, 2026-11-03),
+  only broad ones most people do (studying, reading, writing, working, learning, homework).
+
+Owner 2026-12-14 (the channel's goal is the widest audience): a title never states the
+length ("2 Hours", "48 Minutes") or a feature like "No Lyrics" (viewers see the length,
+and the words take room from what draws a click), and never a narrow activity such as
+coding, programming or a night shift, which most viewers do not do. :data:`FEATURES`
+stays only so :func:`title_skeleton` still reads the channel's older titles.
 
 :func:`choose_titles` fills the :data:`FORMATS` so that no title is a template fill of a
 recent one (the upload variation check, :mod:`..playlist.variation`, refuses those).
@@ -72,7 +77,10 @@ DEFAULT_GENRE: Final[str] = "Ambient Electronic"
 """A video without a known sub-style (the brand's genre: calm instrumental electronic)."""
 
 ACTIVITIES: Final[tuple[str, ...]] = (
-    "Studying", "Coding", "Reading", "Writing", "Working", "Programming")
+    "Studying", "Reading", "Writing", "Working", "Learning", "Creative Work", "Homework",
+    "Office Work")
+_OLD_ACTIVITIES: Final = ("Coding", "Programming")
+"""Activities of the channel's older titles, kept so :func:`title_skeleton` reads them."""
 
 PURPOSES: Final[tuple[str, ...]] = ("Deep Focus", "Flow State", "Productivity",
                                     "Concentration")
@@ -80,15 +88,14 @@ FEATURES: Final[tuple[str, ...]] = ("No Vocals", "No Lyrics", "Instrumental Only
 
 FORMATS: Final[tuple[str, ...]] = (
     "Deep Work Music | {genre} for {a} & {b}",
-    "{length} of {genre} for {p} · {f}",
-    "Focus Music for {a} & {b} — {genre}, {f}",
-    "{genre} Focus Music | {length} for {a} & {b}",
-    "Concentration Music: {genre} for {a} | {length}, {f}",
-    "{genre} for {p} | {length} of Music for {a}",
+    "{genre} for {p} · Music for {a}",
+    "Focus Music for {a} & {b} — {genre}",
+    "{genre} Focus Music for {a} & {b}",
+    "Concentration Music: {genre} for {a} & {b}",
+    "{p} Music | Calm {genre} for {a}",
 )
-"""Title formats, each led by the function, the genre or the length (see the module
-docstring); ``{a}``/``{b}`` are :data:`ACTIVITIES`, ``{p}`` :data:`PURPOSES`, ``{f}``
-:data:`FEATURES`."""
+"""Title formats, each led by the function or the genre (see the module docstring);
+``{a}``/``{b}`` are :data:`ACTIVITIES`, ``{p}`` :data:`PURPOSES`."""
 
 _WORD = re.compile(r"[^\W_]+")
 
@@ -120,7 +127,7 @@ def _too_close(title: str, others: Collection[set[str]], max_difference: int) ->
 _SLOTS: Final[tuple[tuple[str, str], ...]] = tuple(sorted(
     ((phrase.lower(), token) for token, phrases in (
         ("{genre}", (*GENRES.values(), DEFAULT_GENRE)), ("{p}", PURPOSES),
-        ("{f}", FEATURES), ("{a}", ACTIVITIES)) for phrase in phrases),
+        ("{f}", FEATURES), ("{a}", (*ACTIVITIES, *_OLD_ACTIVITIES))) for phrase in phrases),
     key=lambda slot: -len(slot[0])))
 _LENGTH: Final = re.compile(r"\b\d+\s*(?:hours?|hrs?|minutes?|mins?)\b(?:\s*\d+\s*(?:minutes?|mins?)\b)?")
 _SKELETON_TOKEN: Final = re.compile(r"\{[a-z]+\}|[^\W_]+")
@@ -137,7 +144,7 @@ def title_skeleton(title: str) -> str:
     return " ".join(_SKELETON_TOKEN.findall(text))
 
 
-def choose_titles(*, genre: str, length: str, seed: str, recent_titles: Collection[str] = (),
+def choose_titles(*, genre: str, seed: str, recent_titles: Collection[str] = (),
                   count: int = 3, max_difference: int = 2,
                   recent_skeletons: Collection[str] = ()) -> list[str]:
     """``count`` titles in different formats, none within ``max_difference`` words of a
@@ -146,17 +153,15 @@ def choose_titles(*, genre: str, length: str, seed: str, recent_titles: Collecti
     titles); the formats and activities are tried in an order varied by ``seed``. Fewer
     when nothing else fits (the variation check then refuses the package, loudly)."""
     taken = [set(_WORD.findall(t.lower())) for t in recent_titles]
-    fills = [{"a": a, "b": b, "p": p, "f": f}
-             for a, b in itertools.permutations(ACTIVITIES, 2)
-             for p in PURPOSES for f in FEATURES]
+    fills = [{"a": a, "b": b, "p": p}
+             for a, b in itertools.permutations(ACTIVITIES, 2) for p in PURPOSES]
     chosen: list[str] = []
     for fmt in _seeded(FORMATS, f"{seed}:format"):
-        if title_skeleton(fmt.format(genre=genre, length=length, **fills[0])) in set(
-                recent_skeletons):
+        if title_skeleton(fmt.format(genre=genre, **fills[0])) in set(recent_skeletons):
             continue
         for fill in sorted(fills, key=lambda x: hashlib.sha256(
                 f"{seed}:{fmt}:{sorted(x.items())}".encode()).digest()):
-            title = fmt.format(genre=genre, length=length, **fill)
+            title = fmt.format(genre=genre, **fill)
             if not _too_close(title, taken, max_difference):
                 chosen.append(title)
                 taken.append(set(_WORD.findall(title.lower())))
