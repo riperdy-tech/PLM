@@ -63,8 +63,9 @@ The owner decided (2026-12-14) to apply all of it, including putting the genre f
   characters instead of 850).
 * The Exclude text (`suno_exclude`) is "vocals" first, without generic items, "noise" or
   mixing words, at most 6 items.
-* The sheet tells the owner to set Variety 0, Weirdness about 40% and Style Influence
-  about 70% (the last two are community advice, not Suno's).
+* The sliders (Variety 0, Weirdness about 40%, Style Influence about 70%; the last two
+  are community advice, not Suno's) are settings the owner sets on Suno's create page;
+  they are not written on the sheet or in any text.
 * The Claude director writes at most 18 phrases, genre and "focus music" first, plain
   sound words only; a longer text is refused (the template is used) and a longer
   Exclude is cut to 6 items.

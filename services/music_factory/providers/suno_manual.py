@@ -636,10 +636,8 @@ class SunoManualAdapter:
         return [
             f"PLM songs to make on suno.com for track {track_spec_id}",
             f"Suno Advanced mode, model {model}. Paste the Styles text into Styles and",
-            "the Exclude styles into Exclude. Under More Options set Variety to 0 (above 0",
-            "Suno rewrites the Styles text), Weirdness to about 40% and Style Influence to",
-            "about 70%. Pick the better of Suno's two clips, download it as WAV and save",
-            "it in this folder under the name given.",
+            "the Exclude styles into Exclude. Pick the better of Suno's two clips,",
+            "download it as WAV and save it in this folder under the name given.",
         ]
 
     def _prompt_lines(self, request: GenerationRequest) -> list[str]:
