@@ -393,7 +393,7 @@ def test_with_youtube_results_the_sub_style_follows_what_performs() -> None:
 
     library = default_template_library()
     performance = SubgenrePerformance(scores=_scores(
-        minimal_pulse=(2500.0, 20000, "ok"), future_garage_focus=(20.0, 20000, "ok")),
+        minimal_pulse=(2500.0, 1000, "ok"), future_garage_focus=(20.0, 1000, "ok")),
         window=3)
     picks = [library.choose_subgenre("focus_electronic", f"dir_{i}", (), performance)
              for i in range(60)]

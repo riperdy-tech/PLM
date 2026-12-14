@@ -58,3 +58,21 @@ P2's own 28-day reward is unchanged and adds to this once it arrives (first due
   the series or scenario, not the style.
 - The constants (0.15, 500, 0.25, 0.5) are judgment, to be revisited after about 20
   measured videos.
+
+## Amendment 2026-12-14: score first-week watch minutes, not minutes per impression
+
+The second limit above happened. By the 2026-12-13 report both restrained_retro_future
+videos were starved (25 and 37 first-week impressions, against 880-1,281 for the other
+styles), yet the style scored top (1.07x): the few viewers watched long. The owner asked
+for Automatic to count how widely YouTube showed a style ("fix Automatic").
+
+Each video is now measured by the **watch minutes it earned in its first week**:
+`first_week_impressions x wti / 1000` (all impressions when the first-week count is
+missing). That counts the click, the watch and YouTube's reach. Each video is weighted by
+how much of its first week has passed, `min(age, 7) / 7`, instead of by impressions:
+few impressions are now the finding, not noise. `HALF_WEIGHT_IMPRESSIONS` (500) is gone.
+
+On the 2026-12-14 data (median 22.2 first-week minutes, 9 measured videos):
+downtempo_synth 1.94x, ambient_breakbeat 1.37x, restrained_retro_future 0.63x.
+`median_wti` is still reported for the Studio; the score's median is
+`median_first_week_minutes`.

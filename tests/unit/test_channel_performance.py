@@ -10,6 +10,7 @@ import pytest
 import sqlalchemy as sa
 from plm_platform.channel_memory import VideoMemory
 from plm_platform.channel_performance import (
+    FIRST_WEEK_DAYS,
     MIN_AGE_DAYS,
     PRIOR_VARIANCE,
     WEIGHT,
@@ -23,10 +24,12 @@ NOW = datetime(2026, 12, 4, tzinfo=UTC)
 
 
 def _video(video_id: str, subgenre: str | None, wti: float, impressions: int, *,
-           age: int = 10, verdict: str = "ok") -> MeasuredVideo:
+           age: int = 10, verdict: str = "ok",
+           first_week: int | None = None) -> MeasuredVideo:
     return MeasuredVideo(video_id=video_id, subgenre=subgenre, verdict=verdict,
                          age_days=age, impressions=impressions, wti=wti,
-                         published_at=NOW - timedelta(days=age))
+                         published_at=NOW - timedelta(days=age),
+                         first_week_impressions=first_week)
 
 
 def test_no_measured_video_changes_nothing() -> None:
@@ -49,14 +52,42 @@ def test_a_style_above_the_channel_median_scores_above_zero_and_below_scores_bel
     assert set(performance.styles) == {"good", "bad"}
 
 
-def test_few_impressions_move_the_score_little() -> None:
-    """oERP1gTZo_E (2026-12-03): 1,410 watch minutes per 1,000 impressions, but from 56
-    impressions. It must not outweigh a style seen 1,300 times."""
+def test_a_style_youtube_barely_shows_scores_below_one_it_shows_widely() -> None:
+    """oERP1gTZo_E: 1,410 watch minutes per 1,000 impressions, but from 56 impressions.
+    Few impressions are YouTube not showing the style, so it must score below one seen
+    1,300 times, and below the channel."""
     base = [_video("c", None, 250.0, 1000), _video("d", None, 250.0, 1000)]
-    lucky = score_styles([*base, _video("x", "lucky", 1410.0, 56)]).styles["lucky"]
-    proven = score_styles([*base, _video("y", "proven", 500.0, 1300)]).styles["proven"]
-    assert lucky.mean < proven.mean
-    assert lucky.variance > proven.variance
+    starved = score_styles([*base, _video("x", "starved", 1410.0, 56)]).styles["starved"]
+    shown = score_styles([*base, _video("y", "shown", 500.0, 1300)]).styles["shown"]
+    assert starved.mean < 0 < shown.mean
+
+
+def test_the_channels_numbers_put_retro_synth_last() -> None:
+    """Daily report 2026-12-13 (wti, impressions, first-week impressions). Scored on wti
+    alone, restrained_retro_future came out top (1.07x); YouTube showed its two videos 25
+    and 37 times in their first week against 880-1,281 for the other styles."""
+    performance = score_styles([
+        _video("sEdY60JjYKA", "restrained_retro_future", 87.8, 41, age=9, first_week=37),
+        _video("oERP1gTZo_E", "restrained_retro_future", 889.7, 68, age=27, first_week=25),
+        _video("z25d8lDJtd8", "ambient_breakbeat", 75.2, 933, age=15, first_week=880),
+        _video("KHF7fxxZaY4", "downtempo_synth", 131.6, 1313, age=20, first_week=1281),
+        _video("jCn1eokpryw", None, 313.4, 1314, age=34, first_week=1091),
+        _video("4-F_qJAx_Y0", None, 218.6, 652, age=38, first_week=581),
+        _video("B-934wtOlQk", None, 331.6, 196, age=39, first_week=14),
+        _video("aqTf6gzjsNI", None, 108.7, 46, age=53, first_week=9),
+        _video("lPYmaPHPQr4", None, 713.5, 52, age=55, first_week=15)])
+    styles = performance.styles
+    assert styles["restrained_retro_future"].ratio < 0.87  # "below channel average"
+    assert (styles["restrained_retro_future"].mean < styles["ambient_breakbeat"].mean
+            < styles["downtempo_synth"].mean)
+
+
+def test_a_video_in_its_first_week_counts_by_the_share_passed() -> None:
+    base = [_video("c", None, 250.0, 1000), _video("d", None, 250.0, 1000)]
+    young = score_styles([*base, _video("x", "s", 500.0, 1000, age=MIN_AGE_DAYS)])
+    old = score_styles([*base, _video("x", "s", 500.0, 1000, age=FIRST_WEEK_DAYS)])
+    assert young.styles["s"].variance > old.styles["s"].variance
+    assert 0 < young.styles["s"].mean < old.styles["s"].mean
 
 
 def test_young_videos_do_not_count() -> None:
@@ -98,19 +129,23 @@ def test_the_loader_joins_verdicts_to_channel_memory_sub_styles() -> None:
         conn.exec_driver_sql("attach database ':memory:' as analytics")
         conn.exec_driver_sql(
             "create table analytics.video_verdicts_daily (video_id text, date_str text, "
-            "verdict text, age_days integer, impressions integer, wti real)")
-        for row in (("v1", "2026-12-02", "ok", 9, 1000, 100.0),
-                    ("v1", "2026-12-03", "packaging", 10, 1300, 126.0),
-                    ("v2", "2026-12-03", "ok", 20, 1300, 300.0),
-                    ("v3", "2026-12-03", "low_data", 20, None, None)):
+            "verdict text, age_days integer, impressions integer, wti real, "
+            "first_week_impressions integer)")
+        for row in (("v1", "2026-12-02", "ok", 9, 1000, 100.0, 900),
+                    ("v1", "2026-12-03", "packaging", 10, 1300, 126.0, 1000),
+                    ("v2", "2026-12-03", "ok", 20, 1300, 300.0, None),
+                    ("v3", "2026-12-03", "low_data", 20, None, None, None)):
             conn.exec_driver_sql(
-                "insert into analytics.video_verdicts_daily values (?, ?, ?, ?, ?, ?)", row)
+                "insert into analytics.video_verdicts_daily values (?, ?, ?, ?, ?, ?, ?)",
+                row)
         memory = [VideoMemory(state="uploaded", brand_id="b", at=NOW,
                               youtube_video_id="v1", subgenre="downtempo_synth"),
                   VideoMemory(state="in_flight", brand_id="b", at=NOW, subgenre="x")]
         performance = load_channel_performance(conn, brand_id="b", now=NOW, memory=memory)
     assert performance.measured_videos == 2
     assert performance.median_wti == pytest.approx(213.0)
+    # v1: 1,000 first-week impressions x 126 / 1,000; v2 has none, so its 1,300 count
+    assert performance.median_first_week_minutes == pytest.approx((126.0 + 390.0) / 2)
     style = performance.styles["downtempo_synth"]
     assert style.videos == 1 and style.impressions == 1300 and style.mean < 0
 

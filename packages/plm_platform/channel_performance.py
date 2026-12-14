@@ -7,15 +7,19 @@ nothing fed them back into the choice of style, and P2's own D28 reward has neve
 applied (no ``ar_reward_observation`` row by 2026-12-04). This module closes that gap
 (owner 2026-12-04: "make it pick based on what actually performs").
 
-The measure is the growth spec's (ADR-0045, section 7.3): **watch minutes per 1,000
-impressions** (``wti`` = 1,000 x CTR x average view minutes), which rewards both the
-click and the watch. Each measured video is compared with the channel's median, on a log
-scale (``ln(wti / median)``: twice the median is +0.69, half is -0.69). A sub-style's
-score is a normal-normal posterior over its videos' log ratios, starting at 0 ("like the
-channel") with :data:`PRIOR_VARIANCE`; each video counts by its impressions
-(``impressions / (impressions + HALF_WEIGHT_IMPRESSIONS)``), so a video seen 56 times
-moves the score far less than one seen 1,300 times. A sub-style never made keeps the
-prior: it is drawn with the widest spread, which is the exploration.
+The measure is **watch minutes earned in the first week**: first-week impressions x the
+growth spec's watch minutes per 1,000 impressions (``wti`` = 1,000 x CTR x average view
+minutes, ADR-0045 section 7.3) / 1,000. It rewards the click, the watch *and* how widely
+YouTube showed the video. ``wti`` alone (ADR-0047 as first shipped) scored a style
+YouTube barely showed as the channel's best: the two retro-synth videos got 25 and 37
+first-week impressions against ~900-1,300 for the others, but the few who clicked
+watched long (owner 2026-12-14: "fix Automatic"). Each measured video is compared with
+the channel's median, on a log scale (``ln(minutes / median)``: twice the median is
++0.69, half is -0.69). A sub-style's score is a normal-normal posterior over its videos'
+log ratios, starting at 0 ("like the channel") with :data:`PRIOR_VARIANCE`; each video
+counts by how much of its first week has passed (``min(age, 7) / 7``): few impressions
+are now the finding, not noise to be discounted. A sub-style never made keeps the prior:
+it is drawn with the widest spread, which is the exploration.
 
 Two places use it:
 
@@ -52,7 +56,7 @@ from sqlalchemy.orm import Session
 from .channel_memory import VideoMemory, load_channel_memory
 
 __all__ = [
-    "HALF_WEIGHT_IMPRESSIONS",
+    "FIRST_WEEK_DAYS",
     "MIN_AGE_DAYS",
     "PRIOR_VARIANCE",
     "VIDEO_VARIANCE",
@@ -68,8 +72,8 @@ __all__ = [
 
 MIN_AGE_DAYS: Final[int] = 3
 """The spec's 72 h: a younger video's numbers are not judged (``channel_rules``)."""
-HALF_WEIGHT_IMPRESSIONS: Final[float] = 500.0
-"""Impressions at which a video counts half as much as a fully measured one."""
+FIRST_WEEK_DAYS: Final[int] = 7
+"""A video counts fully once its first week is over; a younger one by the share passed."""
 PRIOR_VARIANCE: Final[float] = 0.25
 """Spread of a sub-style's score before any video (standard deviation 0.5 on the log
 scale: from about 0.6x to 1.6x the channel's median)."""
@@ -94,6 +98,15 @@ class MeasuredVideo:
     impressions: int
     wti: float
     published_at: datetime | None = None
+    first_week_impressions: int | None = None
+    """Impressions in the first 7 days (``channel_rules``); ``impressions`` when absent."""
+
+    @property
+    def first_week_minutes(self) -> float:
+        """Watch minutes the video earned from its first week's impressions."""
+        reach = (self.first_week_impressions if self.first_week_impressions is not None
+                 else self.impressions)
+        return max(reach, 1) * self.wti / 1000.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,7 +115,8 @@ class StyleScore:
     videos: int
     impressions: int
     mean: float
-    """Posterior mean of ``ln(wti / channel median)``; 0 is "like the channel"."""
+    """Posterior mean of ``ln(first-week minutes / channel median)``; 0 is "like the
+    channel"."""
     variance: float
     wti: float | None
     """Impression-weighted watch minutes per 1,000 impressions of its videos."""
@@ -119,6 +133,7 @@ class ChannelPerformance:
     median_wti: float | None
     measured_videos: int
     styles: Mapping[str, StyleScore]
+    median_first_week_minutes: float | None = None
 
     @property
     def double_down(self) -> frozenset[str]:
@@ -134,8 +149,8 @@ class ChannelPerformance:
 EMPTY: Final[ChannelPerformance] = ChannelPerformance(None, 0, {})
 
 
-def _weight(impressions: int) -> float:
-    return impressions / (impressions + HALF_WEIGHT_IMPRESSIONS) if impressions > 0 else 0.0
+def _weight(age_days: int) -> float:
+    return min(age_days, FIRST_WEEK_DAYS) / FIRST_WEEK_DAYS
 
 
 def score_styles(videos: Iterable[MeasuredVideo]) -> ChannelPerformance:
@@ -143,7 +158,7 @@ def score_styles(videos: Iterable[MeasuredVideo]) -> ChannelPerformance:
     measured = [v for v in videos if v.wti > 0 and v.age_days >= MIN_AGE_DAYS]
     if not measured:
         return EMPTY
-    base = median(v.wti for v in measured)
+    base = median(v.first_week_minutes for v in measured)
     grouped: dict[str, list[MeasuredVideo]] = {}
     for video in measured:
         if video.subgenre:
@@ -153,9 +168,9 @@ def score_styles(videos: Iterable[MeasuredVideo]) -> ChannelPerformance:
         precision = 1.0 / PRIOR_VARIANCE
         weighted = 0.0
         for video in group:
-            w = _weight(video.impressions)
+            w = _weight(video.age_days)
             precision += w / VIDEO_VARIANCE
-            weighted += w * math.log(video.wti / base) / VIDEO_VARIANCE
+            weighted += w * math.log(video.first_week_minutes / base) / VIDEO_VARIANCE
         impressions = sum(v.impressions for v in group)
         wti = (sum(v.wti * v.impressions for v in group) / impressions if impressions
                else None)
@@ -166,8 +181,9 @@ def score_styles(videos: Iterable[MeasuredVideo]) -> ChannelPerformance:
             mean=weighted / precision, variance=1.0 / precision,
             wti=None if wti is None else round(wti, 1),
             double_down=newest.verdict == DOUBLE_DOWN)
-    return ChannelPerformance(median_wti=round(base, 1), measured_videos=len(measured),
-                              styles=styles)
+    return ChannelPerformance(median_wti=round(median(v.wti for v in measured), 1),
+                              measured_videos=len(measured), styles=styles,
+                              median_first_week_minutes=round(base, 1))
 
 
 def style_bonus(performance: ChannelPerformance, subgenres: Iterable[str],
@@ -199,7 +215,8 @@ def _latest_verdicts(conn: Any) -> list[Mapping[str, Any]]:
     if not sa.inspect(conn).has_table("video_verdicts_daily", schema="analytics"):
         return []
     return [dict(r) for r in conn.execute(sa.text(
-        "select v.video_id, v.verdict, v.age_days, v.impressions, v.wti "
+        "select v.video_id, v.verdict, v.age_days, v.impressions, v.wti, "
+        "v.first_week_impressions "
         "from analytics.video_verdicts_daily v "
         "join (select video_id, max(date_str) as date_str "
         "      from analytics.video_verdicts_daily group by video_id) n "
@@ -232,5 +249,7 @@ def load_channel_performance(session: Any, *, brand_id: str, now: datetime | Non
             subgenre=found.subgenre if found is not None else None,
             verdict=str(row["verdict"]), age_days=int(row["age_days"]),
             impressions=int(row["impressions"]), wti=float(row["wti"]),
-            published_at=found.at if found is not None else None))
+            published_at=found.at if found is not None else None,
+            first_week_impressions=(None if row.get("first_week_impressions") is None
+                                    else int(row["first_week_impressions"]))))
     return score_styles(videos)
