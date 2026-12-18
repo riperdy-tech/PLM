@@ -97,10 +97,25 @@ def _has_genre(text: str, genre: str) -> bool:
     return f" {_norm(genre)} " in f" {_norm(text)} "
 
 
+HOOK_WORDS: Final = 4
+"""Words a title's opening hook may have ("Lock In — Deep Focus Electronic Music...")."""
+
+
+def opens_with_hook(title: str, genre: str) -> bool:
+    """Whether ``title`` opens with a hook: its part before the first separator names
+    neither the function nor the genre nor the length."""
+    opening = _OPENING.split(title, maxsplit=1)[0]
+    return not (_has_genre(opening, genre) or _words(opening) & _USE_WORDS
+                or _LENGTH.search(opening))
+
+
 def title_problem(title: str, *, genre: str, conflicts: Callable[[str], Sequence[str]],
-                  taken: Sequence[str] = ()) -> str | None:
+                  taken: Sequence[str] = (), hook_ok: bool = False) -> str | None:
     """Why a title of Claude's cannot be offered, or ``None``. ``conflicts`` is P6's title
-    check over the channel's recent titles; ``taken``: titles already accepted."""
+    check over the channel's recent titles; ``taken``: titles already accepted.
+    ``hook_ok``: the title may open with a short focus hook before the function and genre
+    (outside review 2026-12-18: one of the three Test & Compare titles, for Browse and
+    Suggested reach; the caller allows it while no accepted title has one)."""
     if not title.strip():
         return "is empty"
     if len(title) > TITLE_LIMIT:
@@ -134,10 +149,13 @@ def title_problem(title: str, *, genre: str, conflicts: Callable[[str], Sequence
         return f"does not name the genre {genre!r}"
     if not _words(title) & _USE_WORDS:
         return "names no use word (focus, deep work, studying, reading, writing...)"
-    opening = _OPENING.split(title, maxsplit=1)[0]
-    if not (_has_genre(opening, genre) or _words(opening) & _USE_WORDS
-            or _LENGTH.search(opening)):
-        return "opens with a scene or hook, not the function, genre or length"
+    if opens_with_hook(title, genre):
+        opening = _OPENING.split(title, maxsplit=1)[0]
+        if not hook_ok:
+            return "opens with a scene or hook, not the function, genre or length"
+        if opening == title or len(opening.split()) > HOOK_WORDS:
+            return (f"opens with a hook of more than {HOOK_WORDS} words, or with no "
+                    "separator before the function and genre")
     from media_factory.metadata.packaging import title_skeleton
 
     for other in taken:
@@ -186,7 +204,9 @@ PACKAGING_SYSTEM: Final = (
     "\"No Vocals\" or \"Instrumental Only\", and never a narrow activity most viewers do "
     "not do (coding, programming, night shift). Titles lead with what the video is for "
     "and what it sounds like (the function and the genre), never a poetic scene line or "
-    "story hook first. Every title names the given genre exactly and at least one use "
+    "story first; but one of the three (at most one) may open with a short focus hook "
+    "of at most four words and a dash before the function and genre (e.g. \"Lock In — "
+    "Deep Focus Electronic Music for Work & Study\"). Every title names the given genre exactly and at least one use "
     "word (focus, deep work, studying, reading, writing, working, concentration, "
     "productivity, flow), has at most 100 characters, no artist names or \"in the style "
     "of\", no \"Official Mix\", \"Full Album\", volume numbers or lo-fi, no clickbait "
@@ -336,7 +356,8 @@ def _job(director: Director, key: str, path: Path,
             title = " ".join(str(titles[n]).split()) if n < len(titles) else ""
             problem = ("no title from Claude" if not title else
                        title_problem(title, genre=brief.genre, conflicts=brief.conflicts,
-                                     taken=accepted))
+                                     taken=accepted, hook_ok=not any(
+                                         opens_with_hook(t, brief.genre) for t in accepted)))
             if problem is None:
                 accepted.append(title)
             else:

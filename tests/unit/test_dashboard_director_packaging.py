@@ -142,6 +142,25 @@ def test_a_title_that_breaks_a_rule_is_refused(title: str, why: str) -> None:
     assert problem is not None and why.lower() in problem.lower(), problem
 
 
+def test_one_title_may_open_with_a_short_focus_hook() -> None:
+    """Outside review 2026-12-18: one of the three Test & Compare titles may lead with a
+    short hook for Browse and Suggested reach; the function and genre still follow."""
+    hook = "Lock In — Downtempo Synth Music for Work & Study"
+    assert title_problem(hook, genre=GENRE, conflicts=_no_conflict, hook_ok=True) is None
+    assert "open" in str(title_problem(hook, genre=GENRE, conflicts=_no_conflict))
+    long_hook = "When the Rain Finally Stops Falling — Downtempo Synth for Work"
+    assert "4 words" in str(title_problem(long_hook, genre=GENRE, conflicts=_no_conflict,
+                                          hook_ok=True))
+
+
+def test_only_the_first_hook_title_of_claudes_three_is_offered(tmp_path: Path) -> None:
+    hooks = ["Lock In — Downtempo Synth Music for Work & Study",
+             "No Distractions — Downtempo Synth for Reading & Focus", GOOD[2]]
+    shown = _choices(_wired(tmp_path, FakeRunner(_answer(hooks))))
+    assert shown["titles"] == [hooks[0], GOOD[2]]
+    assert "open" in shown["refused"]["B"]
+
+
 def test_piano_and_synth_matches_its_genre_written_with_and() -> None:
     assert title_problem("Piano and Synth Music for Deep Focus", genre="Piano & Synth",
                          conflicts=_no_conflict) is None

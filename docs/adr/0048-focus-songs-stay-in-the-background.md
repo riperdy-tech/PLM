@@ -72,3 +72,39 @@ The owner decided (2026-12-14) to apply all of it, including putting the genre f
 
 The lead still never opens a text and is still named as soft and in the background,
 which keeps the 2026-12-04 decision that focus songs stay in the background.
+
+## Amendment 2026-12-18: Suno v6 positive tags (outside review)
+
+The owner now makes every song in Suno v6 (Flow Music is no longer used; its code stays).
+An outside review of `docs/handoff/2026-12-18-thumbnail-and-music-prompt-extract.md`
+found that the texts worked against Suno v6: the Styles box reads every word as
+something to add, so "no vocals" and "no drums" there invite vocals and drums; "focus
+music" pulls Suno to generic muzak; and words for absence ("background listening",
+"nothing that grabs attention", "subtle filtered layer") make featureless pads. Focus
+music works by hypnotic repetition and tactile, muted grooves. Claude's rewrite had also
+given one 27-song video 27 different leads (pan flute, trumpet, xylophone...).
+
+The owner decided (2026-12-18) to apply it, which replaces parts of the decisions above:
+
+* `suno_styles` writes 120 to 250 characters of positive tags: the sub-style's own genre
+  tag (`_GENRE_TAGS`, e.g. "deep future garage", "minimal dub electronica"), mood, BPM,
+  key, the instruments (drums, bass, pads and colour, then the soft lead last), groove,
+  production and texture, and "instrumental" as the last tag. No purpose words, no
+  "no vocals", no melodic character or energy described as restraint, no mix balance.
+  A song without drums says "free-time" for its groove.
+* `suno_exclude` starts with "vocals, singing, choir", adds "drums, percussion" for a
+  song without drums, then the focus-avoid items; at most 6.
+* The sheet header says to leave Lyrics empty. The Variety slider stays off the sheet
+  (owner, 2026-12-14).
+* The Claude director's checks no longer require "no vocals" or "focus" in the first 250
+  characters (`FOCUS_WITHIN` is gone). A Suno Styles text is refused when it says "no
+  vocals", "no drums", "focus music", "background listening" or "nothing that grabs
+  attention", when it does not end with "instrumental", or when it is longer than 300
+  characters. A Flow Music Prompt text keeps the older rules.
+* Album cohesion: a text may name a listed instrument (`_NOVELTY`: flute, trumpet,
+  piano, guitar, marimba...) only when one of the video's template texts names it. The
+  P3 palettes are unchanged. Claude's Exclude text is made to start with the vocal
+  items.
+
+The lead still never opens a text, and P3's calm grooves, harmony and arcs are
+unchanged. Listening remains the real test.

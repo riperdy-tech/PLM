@@ -24,8 +24,10 @@ no tools, no session, from an empty temporary folder so no project context is lo
   When a package waits for its pictures, one request per package asks Claude for A, B
   and C's image prompts: a new scene in each variant's look (P6 chose the looks; A's is
   the one P2 tests), fitting the video's songs, with its own phrase, unlike the recent
-  videos' pictures. Each is checked (:func:`art_problem`); the style guide's rules are
-  appended to every accepted scene. Stored once in the job's ``job.json`` (template kept
+  videos' pictures. Each is checked (:func:`art_problem`). Since guide 2026-12-18 a
+  prompt is the scene only (no text in the image, no rules appended; the rules go to
+  Claude as context) and names the ``text_zone`` where the import draws the phrase.
+  Stored once in the job's ``job.json`` (template kept
   as ``template_prompt`` and ``template_text``) and ``PROMPTS.md``; a job with an image
   already saved is never rewritten.
 * **Video brief at Start (variety plan 2026-11-28 §2.1).** The style suggestion grew into
@@ -262,8 +264,6 @@ _VOCAL_NEGATED: Final = re.compile(
     rf"\b(?:no|without|free\s+of|zero|never)\s+(?:[a-z-]+\s+){{0,2}}?{_VOCAL_LIST}\b"
     rf"|\b(?:{_VOCAL})[-\s]free\b", re.IGNORECASE)
 _VOCAL_WORD: Final = re.compile(rf"\b(?:{_VOCAL})\b", re.IGNORECASE)
-_NO_VOCALS: Final = re.compile(r"\b(?:no|without)\s+vocals?\b|\bvocal[-\s]free\b",
-                               re.IGNORECASE)
 _INSTRUMENTAL: Final = re.compile(r"\binstrumental\b", re.IGNORECASE)
 _OFF_MOODS: Final = ("dark", "sad", "melancholic", "melancholy", "gloomy", "somber",
                      "sombre", "aggressive", "angry", "tense", "ominous", "sinister", "eerie",
@@ -287,15 +287,54 @@ _URL: Final = re.compile(r"https?://|\bwww\.|\b[a-z0-9-]+\.(?:com|net|org|io|fm|
 _ARTIST: Final = (re.compile(r"\b(?:in the style of|style of|inspired by|reminiscent of|"
                              r"sounds? like|feat\.|featuring)\b", re.IGNORECASE),
                   re.compile(r"\b(?:[Ll]ike|[àa] la)\s+(?:the\s+)?[A-Z]"))
-_FOCUS: Final = re.compile(r"\bfocus\b", re.IGNORECASE)
-FOCUS_WITHIN: Final = 250
-"""Characters from the start in which the text must say "focus" (owner 2026-12-04: the
-rewrites that left it out or buried it at the end came back as songs, not focus music)."""
+STYLES_MAX: Final = 300
+"""Characters of a Suno Styles text (Claude is asked for 120-250; outside review
+2026-12-18: a short list of concrete tags, not a description)."""
+_ABSENCE: Final = re.compile(
+    r"\b(?:no|without)\s+(?:vocals?|drums?)\b|\bfocus\s+music\b|\bbackground\s+listening\b"
+    r"|\bnothing\s+that\s+grabs\b", re.IGNORECASE)
+"""Words Suno v6 reads as something to add (a "no vocals" in Styles brings vocals) or as
+generic muzak ("focus music"): never in a Styles text (outside review 2026-12-18)."""
+_ENDS_INSTRUMENTAL: Final = re.compile(r"\binstrumental\s*\.?\s*\Z", re.IGNORECASE)
+_NOVELTY: Final = (
+    "pan flute", "music box", "tin whistle", "steel drum", "french horn", "flute",
+    "trumpet", "trombone", "clarinet", "oboe", "bassoon", "saxophone", "sax", "xylophone",
+    "glockenspiel", "vibraphone", "marimba", "kalimba", "celesta", "celeste", "handpan",
+    "mellotron", "violin", "viola", "cello", "harp", "accordion", "harmonica", "banjo",
+    "ukulele", "sitar", "koto", "shakuhachi", "didgeridoo", "bagpipes", "organ",
+    "wurlitzer", "rhodes", "piano", "guitar")
+"""Instruments a song text may name only when this video's template texts name them:
+Claude once gave one video 27 leads (pan flute, trumpet, xylophone...), so a video keeps
+its sub-style's own instruments (outside review 2026-12-18)."""
+_NOVELTY_WORD: Final = re.compile(
+    r"\b(" + "|".join(re.escape(term) for term in sorted(_NOVELTY, key=len, reverse=True))
+    + r")(?:e?s)?\b", re.IGNORECASE)
+"""Longest first, so "pan flute" is one match and its "flute" is not counted again."""
+
+
+def instruments_named(text: str) -> set[str]:
+    """The :data:`_NOVELTY` instruments ``text`` names (``"pan flute"``, not ``"flute"``)."""
+    return {found.group(1).lower() for found in _NOVELTY_WORD.finditer(text)}
 PHRASES_MAX: Final = 18
 """Comma-separated phrases a text may have: the tool follows a short text better than a
 long one (owner 2026-12-14, after reading Suno's guides)."""
 EXCLUDE_MAX: Final = 6
 """Items of an Exclude text that are kept (the same reason)."""
+VOCAL_EXCLUDES: Final = ("vocals", "singing", "choir")
+"""What every instrumental's Exclude text starts with (P4's ``suno_exclude`` too)."""
+DRUM_EXCLUDES: Final = ("drums", "percussion")
+"""What a song without drums keeps next in its Exclude text."""
+
+
+def exclude_text(text: str, template: str | None) -> str | None:
+    """Claude's Exclude text as kept (outside review 2026-12-18): it starts with
+    :data:`VOCAL_EXCLUDES`, then :data:`DRUM_EXCLUDES` when the template excludes drums
+    (a song without drums), then Claude's other items; at most :data:`EXCLUDE_MAX`."""
+    items = [item.strip() for item in text.split(",") if item.strip()]
+    drumless = "drums" in {item.strip().lower() for item in (template or "").split(",")}
+    head = [*VOCAL_EXCLUDES, *(DRUM_EXCLUDES if drumless else ())]
+    kept = list(dict.fromkeys([*head, *(i for i in items if i.lower() not in head)]))
+    return ", ".join(kept[:EXCLUDE_MAX]) or None
 _FOREGROUND_OPENING: Final = re.compile(
     r"\b(?:lead|solo|melod\w*|arpeggi\w*|riff|hook|theme|tune)\b", re.IGNORECASE)
 """Words that put a melody in front when they are in the text's first phrase."""
@@ -332,16 +371,31 @@ def _artist_problem(text: str) -> str | None:
     return "names a protected artist" if screening.blocked else None
 
 
-def styles_problem(text: str, facts: Facts) -> str | None:
-    """Why Claude's Styles (or Prompt) text cannot be used, or ``None``."""
+def styles_problem(text: str, facts: Facts, *, box: str = "Styles",
+                   templates: Sequence[str] = ()) -> str | None:
+    """Why Claude's Styles (or Prompt) text cannot be used, or ``None``. ``box``: the
+    song's box (``Styles`` for Suno, ``Prompt`` for Flow Music); ``templates``: this
+    video's template texts, whose instruments are the only ones a text may name."""
     if len(text) > TEXT_LIMIT:
         return f"is more than {TEXT_LIMIT} characters ({len(text)})"
     if not text.strip():
         return "is empty"
     if not _INSTRUMENTAL.search(text):
         return "does not say instrumental"
-    if not _NO_VOCALS.search(text):
-        return "does not say no vocals"
+    if box == "Styles":  # Suno v6 (outside review 2026-12-18)
+        if len(text) > STYLES_MAX:
+            return f"is more than {STYLES_MAX} characters ({len(text)})"
+        absence = _ABSENCE.search(text)
+        if absence:
+            return f"names {absence.group(0)!r} (Suno adds what Styles names; use Exclude)"
+        if not _ENDS_INSTRUMENTAL.search(text):
+            return "does not end with instrumental"
+    if templates:
+        allowed_instruments = set().union(*(instruments_named(t) for t in templates))
+        foreign = sorted(instruments_named(text) - allowed_instruments)
+        if foreign:
+            return (f"names {foreign[0]!r}, an instrument none of this video's songs has "
+                    "(stay with the sub-style's instruments)")
     vocal = _VOCAL_WORD.search(_VOCAL_NEGATED.sub(" ", text))
     if vocal:
         return f"names a vocal part ({vocal.group(0)!r})"
@@ -382,8 +436,6 @@ def styles_problem(text: str, facts: Facts) -> str | None:
 
 def _foreground_problem(text: str) -> str | None:
     """Why the text would make a song rather than focus music (owner 2026-12-04)."""
-    if not _FOCUS.search(text[:FOCUS_WITHIN]):
-        return f"does not say focus in its first {FOCUS_WITHIN} characters"
     opening = _FOREGROUND_OPENING.search(text.split(",", 1)[0])
     if opening:
         return f"opens with a melody in front ({opening.group(0)!r} in the first phrase)"
@@ -589,7 +641,11 @@ def _store(songs: Sequence[Song], written: Mapping[str, list[str]],
 # -- P6's thumbnail jobs ---------------------------------------------------------------------
 
 ART_LIMIT: Final = 1800
-"""Characters of one scene and its lettering (the guide's rules are appended)."""
+"""Characters of one scene."""
+PHRASE_LIMIT: Final = 20
+"""Characters of a picture's phrase (guide 2026-12-18: big text needs few letters)."""
+TEXT_ZONES: Final = ("upper_left", "upper_right", "top")
+"""Where the import may draw the phrase (``media_factory.thumbnail_art.guide``)."""
 RECENT_ART: Final = 4
 _ART_SUFFIXES: Final = (".png", ".jpg", ".jpeg", ".webp")
 _PHRASE: Final = re.compile(r"[A-Za-z][A-Za-z '&.!-]*")
@@ -614,6 +670,8 @@ class ArtVariant:
     look: str
     prompt: str
     text: str
+    text_zone: str = ""
+    """Where the template keeps the scene clean for the phrase ("" for an old job)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -622,7 +680,7 @@ class ArtBrief:
     direction: dict[str, Any]
     variants: list[ArtVariant]
     rules: str
-    """The guide's rules, appended to every accepted scene."""
+    """The guide's rules, sent to Claude as context (never appended to a prompt)."""
     recent: list[dict[str, Any]]
 
 
@@ -663,35 +721,38 @@ def recent_art(inbox: Path, exclude: str, limit: int = RECENT_ART) -> list[dict[
     return out
 
 
-def art_problem(scene: str, lettering: str, phrase: str, *,
+def art_problem(scene: str, phrase: str, text_zone: str, *,
                 taken: Iterable[str] = ()) -> str | None:
     """Why Claude's picture cannot be used, or ``None``. ``taken``: phrases already used
     (this video's other pictures, the recent videos)."""
-    if not _PHRASE.fullmatch(phrase) or len(phrase.split()) > 3 or len(phrase) > 24:
-        return f"phrase {phrase!r} is not one to three words of letters (at most 24 characters)"
+    if (not _PHRASE.fullmatch(phrase) or len(phrase.split()) > 3
+            or len(phrase) > PHRASE_LIMIT):
+        return (f"phrase {phrase!r} is not one to three words of letters (at most "
+                f"{PHRASE_LIMIT} characters)")
     if phrase.casefold() in {t.casefold() for t in taken}:
         return f"phrase {phrase!r} repeats a recent picture's phrase"
     if _CLAIM.search(phrase):
         return f"phrase {phrase!r} makes a claim or reads as sleep or meditation"
-    if not scene.strip() or not lettering.strip():
-        return "the scene or the lettering is empty"
-    if len(scene) + len(lettering) > ART_LIMIT:
-        return f"scene and lettering are more than {ART_LIMIT} characters"
+    if text_zone not in TEXT_ZONES:
+        return f"text zone {text_zone!r} is not one of {', '.join(TEXT_ZONES)}"
+    if not scene.strip():
+        return "the scene is empty"
+    if len(scene) > ART_LIMIT:
+        return f"the scene is more than {ART_LIMIT} characters"
     if _QUOTED.search(scene) or any(q in scene for q in "\"“”"):
-        return "the scene quotes words (only the phrase may be lettered)"
-    if [q.strip() for q in _QUOTED.findall(lettering)] != [phrase]:
-        return "the lettering does not quote the phrase exactly once (and nothing else)"
+        return "the scene quotes words (the image has no text)"
     body = _BODY.search(_BODY_NEGATED.sub(" ", scene))
     if body:
         return f"the scene shows a person up close ({body.group(0)!r})"
-    if _URL.search(scene) or _URL.search(lettering):
+    if _URL.search(scene):
         return "contains a URL"
-    return _artist_problem(f"{scene} {lettering}")
+    return _artist_problem(scene)
 
 
-def _store_art(brief: ArtBrief, written: Mapping[str, tuple[str, str]],
+def _store_art(brief: ArtBrief, written: Mapping[str, tuple[str, str, str]],
                refused: Mapping[str, str], director: dict[str, Any]) -> bool:
-    """Write the job once (``written``: letter -> prompt, phrase) and its PROMPTS.md;
+    """Write the job once (``written``: letter -> prompt, phrase, text zone) and its
+    PROMPTS.md;
     ``False`` when an image was saved or the job written in the meantime."""
     job = art_job_open(brief.folder)
     if job is None:
@@ -701,7 +762,7 @@ def _store_art(brief: ArtBrief, written: Mapping[str, tuple[str, str]],
     for variant in job["variants"]:
         letter = _letter(variant)
         if letter in written:
-            prompt, phrase = written[letter]
+            prompt, phrase, zone = written[letter]
             if md is not None:
                 md = md.replace(
                     f"## {letter}.png: {variant.get('style_id')} (text: \"{variant.get('text')}\")",
@@ -709,7 +770,7 @@ def _store_art(brief: ArtBrief, written: Mapping[str, tuple[str, str]],
                 md = md.replace(str(variant.get("prompt")), prompt, 1)
             variant.update(template_prompt=variant.get("prompt"),
                            template_text=variant.get("text"), prompt=prompt, text=phrase,
-                           written_by="claude")
+                           text_zone=zone, written_by="claude")
         else:
             variant.update(written_by="template",
                            director_refused=refused.get(letter, director.get("reason")))
@@ -725,31 +786,37 @@ def _store_art(brief: ArtBrief, written: Mapping[str, tuple[str, str]],
 
 SONGS_SYSTEM: Final = (
     "You are the music director of a YouTube channel of instrumental deep-focus "
-    "electronic music. For each song of one video you write the text the owner pastes "
-    "into an AI music tool (Suno's Styles box, or Flow Music's Prompt box), and you review "
-    "variety. Rules for every text: keep every fixed fact exactly (tempo in BPM, key, "
-    "length, instrumental); include the words \"instrumental\" and \"no vocals\"; never "
-    "mention singing, lyrics, voices, choirs or rap except to say there are none; moods "
-    "only from: focused, calm, dreamy, hopeful, uplifting; no artist names, no \"in the "
-    "style of\" or \"like <artist>\", no URLs; at most 1000 characters on one line of "
-    "comma-separated style phrases. Make the songs of this video clearly distinct from "
-    "each other (lead instrument, groove, texture, arrangement) while staying inside the "
-    "video's sub-style, and clearly different from the recent videos' prompts. This is "
-    "background music to work to, not a song: no part may grab attention. The tool weighs "
-    "the first words most and follows a short text better than a long one, so write "
-    f"{PHRASES_MAX} comma-separated phrases at most, in plain words about how the music "
-    "sounds: open with the genre and \"focus music\" (do not start two songs with the "
-    "same words after them), then the mood, the background bed (pads, texture), the other "
-    "instruments, the lead instrument named once, after the bed, as soft and in the "
-    "background, the groove, then BPM, key and \"instrumental, no vocals\". No scene or "
-    "story words, and no mixing or mastering words (mix, master, headroom, peaks, "
-    "compression, levels): the tool ignores them. Never open with the lead instrument, a "
-    "melody, an arpeggio or a riff; never ask for a melody-first opening, a catchy or "
-    "prominent melody, a hook or a lift. Name a mood only as one of the allowed words "
-    "followed by \"mood\" (never \"study mood\"). Exclude: at most "
-    f"{EXCLUDE_MAX} short items, \"vocals\" first, nothing generic (\"low quality\") and "
-    "nothing the Styles text asks for (no \"noise\" when it asks for hiss or hum). Answer "
-    "only with the requested JSON.")
+    "electronic music for work and study. For each song of one video you write the text "
+    "the owner pastes into Suno v6's Styles box (or, for an older run, Flow Music's Prompt "
+    "box), and you review variety. Keep every fixed fact exactly (tempo in BPM, key, "
+    "length, instrumental); moods only from: focused, calm, dreamy, hopeful, uplifting; "
+    "no artist names, no \"in the style of\" or \"like <artist>\", no URLs; one line of "
+    "comma-separated tags.\n"
+    "SUNO STYLES: Suno v6 reads every word of Styles as something to add, weighs the "
+    "first tags most and follows a short list best. Write 120 to 250 characters of "
+    "positive, concrete musical tags in this order: the template's genre tag (never "
+    "\"focus music\", which brings generic muzak), the mood, BPM, key, 3 to 4 specific "
+    "instruments with their sonic roles (drums and bass first, then pads, the lead last "
+    "and soft), the groove, the production texture, and \"instrumental\" as the very last "
+    "tag. Never write \"no vocals\", \"no drums\", \"background listening\", \"nothing "
+    "that grabs attention\" or any word for what is absent: it backfires. Focus music "
+    "works by hypnotic repetition and tactile muted grooves (a steady muted kick, round "
+    "sub bass, filtered dub chords, a quiet repeating ostinato), not by describing "
+    "absence. No scene or story words, no mixing words (mix, master, headroom). Never "
+    "open with the lead, a melody, an arpeggio or a riff; never ask for a catchy or "
+    "prominent melody, a hook or a lift.\n"
+    "ALBUM COHESION: a video is one album. Use only the instruments its template texts "
+    "name (4 to 5 core instruments native to the sub-style); never add an instrument "
+    "from outside them (no pan flute, trumpet, xylophone, clarinet, music box or the like "
+    "in an electronic sub-style). Make songs differ by key, groove, and pad and filter "
+    "texture, and differ from the recent videos' prompts, not by new instruments. Keep "
+    "the template's concrete sonic descriptors; do not replace them with vague words "
+    "(\"clean soft glow\").\n"
+    f"EXCLUDE (Styles box only): at most {EXCLUDE_MAX} short items as plain words, "
+    "starting \"vocals, singing, choir\"; for a song whose template excludes drums add "
+    "\"drums, percussion\"; then what would pull attention (EDM drop, harsh lead synth, "
+    "loud snare...); nothing generic (\"low quality\") and nothing the Styles text asks "
+    "for. Answer only with the requested JSON.")
 
 BRIEF_SYSTEM: Final = (
     "You advise the owner of a YouTube channel of instrumental deep-focus electronic "
@@ -817,28 +884,53 @@ def _song_context(context: Mapping[str, Any]) -> str:
 
 
 ART_SYSTEM: Final = (
-    "You are the art director of a YouTube channel of instrumental deep-focus electronic "
-    "music for work. For one video you write the three image prompts (A, B, C) the owner "
-    "pastes into an image model to make its thumbnails; the one the owner picks is also "
-    "the still picture shown for the whole video. Keep each picture's given look (A's "
-    "look is the one the channel is testing), but write a new scene for it: setting, "
-    "time of day, light, palette, camera angle and main object, fitting this video's "
-    "title and songs, clearly different from its template, from the other two pictures "
-    "and from the recent videos' pictures. The three are tested against each other, so "
-    "they must not share a place: only A is set in the video's visual world; B and C "
-    "each take a setting of their own, outside that world and unlike each other (a "
-    "train, a city or a cabin in one picture means none in the others). Every scene: a 16:9 thumbnail that reads at "
-    "phone size (one clear subject, strong light-dark contrast, bright enough when "
-    "small), minimal and uncluttered with large calm empty areas, nothing branded, no "
-    "real or famous person, no faces and no hands, at most one tiny distant figure, no "
-    "text in the scene. Write the scene as plain description without quotation marks. "
-    "The lettering is one sentence on where and how the phrase is lettered (on empty "
-    "space, typeface, colour), with the phrase in double quotes exactly once. The phrase "
-    "is one to three words, at most 24 characters, letters only, about focus or work; no "
-    "claims about brainwaves, Hz, ADHD, memory or health, no sleep, relaxation or "
-    "meditation words; the three phrases differ and none repeats a recent video's "
-    "phrase. Keep the brand palette (charcoal, graphite, warm amber, cool white) unless "
-    "the look is neon or bright by nature. Answer only with the requested JSON.")
+    "You are a high-CTR YouTube thumbnail art director for Deep Current FM, an instrumental "
+    "focus-music channel targeting the widest possible audience (studying, working, reading, "
+    "writing). Your only job is to write three scroll-stopping 16:9 image prompts (A, B, C) "
+    "for Nano Banana Pro that make viewers immediately want to click. The picture the owner "
+    "picks is also the still image of the whole video.\n\n"
+    "VISUAL RULES:\n"
+    "- Write pure, vivid photographic or cinematic direction. NEVER include meta-phrases "
+    "like 'YouTube thumbnail', 'readable at phone size', or laundry lists of 'no X, no Y'.\n"
+    "- Push strong figure-ground contrast and vibrant warm-vs-cool color separation (e.g., "
+    "fiery amber/gold light against deep cobalt, teal, or cyan). Ban dim, muddy, flat rooms.\n"
+    "- Every scene needs ONE unmistakable focal subject and a dramatic directional light "
+    "source (sunbeams, glowing lamp pool, fireplace, neon reflections).\n"
+    "- Human presence is encouraged as a back-view silhouette or tiny distant figure to create "
+    "aspiration and immersion; never show an identifiable face or close-up hands.\n"
+    "- Nothing branded, no real or famous person.\n"
+    "- Leave one clean, high-contrast negative-space zone (upper third, or upper-left or "
+    "upper-right) where bold text will be overlaid, and name it in the scene.\n"
+    "- Keep each picture's assigned look, but invent a fresh, striking scene, unlike the "
+    "recent videos' pictures. Only A uses the video's visual world; B and C take completely "
+    "different settings, unlike each other.\n\n"
+    "TEXT OVERLAY RULES:\n"
+    "- The image has NO text: write the scene with no words, letters or quotation marks.\n"
+    "- The phrase is drawn afterwards in a clean unstroked heavy white sans-serif over a soft "
+    "dark gradient. In 'text_zone' give the clean area your scene keeps open for it: "
+    "upper_left, upper_right or top (top: one centred line across the upper third).\n"
+    "- Phrase: 1 to 3 punchy words (max 20 chars, letters only) about focus, work, or flow "
+    "(e.g., DEEP FOCUS, LOCK IN, FLOW STATE, DEEP WORK, STUDY FLOW). No medical/brainwave/Hz/"
+    "ADHD/memory claims, no sleep/relaxation/meditation words. Each of A, B, C uses a "
+    "different phrase, and none repeats a recent video's phrase.\n"
+    "Answer only with the requested JSON.")
+
+ART_EXAMPLES: Final = (
+    ("Cinematic wide-angle photograph inside a high-ceilinged modern timber-and-glass studio "
+    "perched above a sunlit alpine valley at golden hour. Seen from behind in the lower-right "
+    "foreground, the dark silhouette of a lone person wearing over-ear headphones sits at a "
+    "sleek oak desk with a glowing laptop and a steaming ceramic mug. Brilliant warm amber "
+    "sunlight pours through the massive floor-to-ceiling window, illuminating dust motes in "
+    "the air against deep teal-blue mountain peaks in the distance. Rich contrast, crisp "
+    "editorial photography, expansive clear golden sky in the upper-left third."),
+    ("Vivid photorealistic wide shot inside a warm Scandinavian wood cabin during a heavy "
+    "blue-hour snowstorm. A roaring fireplace on the left bathes a clean wooden desk, glowing "
+    "laptop, and wool-draped armchair in rich fiery orange light. Through the huge panoramic "
+    "window, swirling snow falls over a glowing electric-blue pine forest and distant snowy "
+    "peaks. Extreme warm-orange versus ice-blue color contrast, inviting and dramatic, clean "
+    "open snowy sky in the upper-right third."),
+)
+"""Two of the outside review's gold-standard prompts (2026-12-18): the quality to reach."""
 
 ART_SCHEMA: Final[dict[str, Any]] = {
     "type": "object",
@@ -846,8 +938,9 @@ ART_SCHEMA: Final[dict[str, Any]] = {
         "pictures": {"type": "array", "items": {
             "type": "object",
             "properties": {"letter": {"type": "string"}, "scene": {"type": "string"},
-                           "lettering": {"type": "string"}, "phrase": {"type": "string"}},
-            "required": ["letter", "scene", "lettering", "phrase"]}},
+                           "phrase": {"type": "string"},
+                           "text_zone": {"type": "string", "enum": list(TEXT_ZONES)}},
+            "required": ["letter", "scene", "phrase", "text_zone"]}},
         "review": {"type": "string"}},
     "required": ["pictures", "review"]}
 
@@ -857,7 +950,8 @@ def art_prompt(brief: ArtBrief) -> str:
                  "setting": ("the video's visual world" if n == 0 else
                              "your own, outside the video's visual world and unlike the "
                              "other pictures' (ignore any view or place its template names)"),
-                 "template_prompt": v.prompt, "template_phrase": v.text}
+                 "template_prompt": v.prompt, "template_phrase": v.text,
+                 **({"template_text_zone": v.text_zone} if v.text_zone else {})}
                 for n, v in enumerate(brief.variants)]
     return (
         "Write the three pictures of this video.\n\n"
@@ -866,10 +960,13 @@ def art_prompt(brief: ArtBrief) -> str:
         "same for every video: write a new scene in the same look, and a phrase of your "
         "own, not the template's):\n"
         f"{json.dumps(pictures, ensure_ascii=False, indent=1)}\n\n"
+        f"The style guide's rules (follow them; never copy them into a scene):\n{brief.rules}\n\n"
+        "The quality to reach (examples only: do not copy their places or wording):\n"
+        + "".join(f"- {example}\n" for example in ART_EXAMPLES) + "\n"
         "The recent videos' pictures, newest first (look different from them, and use "
         "none of their phrases):\n"
         f"{json.dumps(brief.recent, ensure_ascii=False, indent=1)}\n\n"
-        "Return pictures: one entry per letter with scene, lettering and phrase; and "
+        "Return pictures: one entry per letter with scene, phrase and text_zone; and "
         "review: one or two sentences on how the three differ from each other and from "
         "the recent videos.")
 
@@ -1296,18 +1393,20 @@ class Director:
             if not isinstance(answered, list):
                 raise DirectorUnavailable("invalid_answer", "no list of songs")
             by_stem = {str(a.get("stem")): a for a in answered if isinstance(a, dict)}
+            templates = [song.text for song in brief.songs]
             written: dict[str, list[str]] = {}
             refused: dict[str, str] = {}
             for song in brief.songs:
                 got = by_stem.get(song.stem)
                 text = " ".join(str((got or {}).get("styles") or "").split())
                 exclude = " ".join(str((got or {}).get("exclude") or "").split()) or None
-                if exclude:  # a long list is cut, not refused
-                    exclude = ", ".join([item.strip() for item in exclude.split(",")
-                                         if item.strip()][:EXCLUDE_MAX]) or None
+                if exclude:  # a long list is cut, not refused; the vocal items lead
+                    exclude = exclude_text(exclude, song.exclude)
                 if song.field != "Styles" or song.exclude is None:
                     exclude = None  # only Suno's sheet has an Exclude box
-                problem = ("no text from Claude" if not got else styles_problem(text, song.facts)
+                problem = ("no text from Claude" if not got
+                           else styles_problem(text, song.facts, box=song.field,
+                                               templates=templates)
                            or (exclude_problem(exclude) if exclude else None))
                 if problem is None:
                     written[song.stem] = _new_lines(song, text, exclude)
@@ -1358,17 +1457,16 @@ class Director:
                          for a in answered if isinstance(a, dict)}
             taken = {str(p.get("phrase")) for r in brief.recent for p in r.get("pictures") or []
                      if p.get("phrase")}
-            written: dict[str, tuple[str, str]] = {}
+            written: dict[str, tuple[str, str, str]] = {}
             refused: dict[str, str] = {}
             for variant in brief.variants:
                 got = by_letter.get(variant.letter) or {}
-                scene, lettering, phrase = (" ".join(str(got.get(k) or "").split())
-                                            for k in ("scene", "lettering", "phrase"))
+                scene, phrase, zone = (" ".join(str(got.get(k) or "").split())
+                                       for k in ("scene", "phrase", "text_zone"))
                 problem = ("no picture from Claude" if not got
-                           else art_problem(scene, lettering, phrase, taken=taken))
+                           else art_problem(scene, phrase, zone, taken=taken))
                 if problem is None:
-                    written[variant.letter] = (f"{scene} {lettering} {brief.rules}".strip(),
-                                               phrase)
+                    written[variant.letter] = (scene, phrase, zone)
                     taken.add(phrase)
                 else:
                     refused[variant.letter] = problem

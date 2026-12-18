@@ -1,88 +1,140 @@
 {
   "schema_version": "thumbnail-styles-v1",
-  "guide_version": "2026-11-24",
+  "guide_version": "2026-12-18",
   "evidence": {
     "scan": "data/thumbnail_trends/2026-11-04 (scripts/thumbnail_trend_scan.py)",
     "method": "147 long-form (>= 20 min) videos from 8 focus-music searches published in the last 90 days, ranked by views per channel subscriber (floored at 1,000); top 30 reviewed, at most 2 per channel.",
     "not_used": "Bright clickbait text over brains or faces (#3 MEMORIZE FASTER, #26 ADHD FOCUS) ranked, but they sell brainwave or medical claims this channel does not make.",
     "v2_review": "2026-11-05: the owner's first art from guide 2026-11-04 compared with the top 30. The winners are nearly empty rooms where the window view fills most of the frame, bright golden-hour or clear blue-hour light, no person or one tiny distant figure, and text on open sky; and they spread over clearly different looks (open-view room, neon city, monumental scale, one-object meme, cozy cabin, hands from above). Our art was cluttered (drawings pinned on every wall), dark, showed a man up close with text across him, and A, B and C were three versions of one dark room with the same lettering. v2 makes every scene minimal and bright, keeps people out of the foreground, puts the text on open sky, gives each look its own lettering, and picks A, B and C from three different looks with three different phrases.",
-    "v3_review": "2026-11-24: the owner rejected B's hands-from-above prompt (a near-black top-down keyboard flat-lay with typing hands): it vanishes at phone size and in dark mode, puts a person in the foreground and says nothing about the music. B is now an instrument still life (a glowing synth, drum machine or tape deck behind a notebook) on a bright dusty-teal wall, and no style shows hands."
+    "v3_review": "2026-11-24: the owner rejected B's hands-from-above prompt (a near-black top-down keyboard flat-lay with typing hands): it vanishes at phone size and in dark mode, puts a person in the foreground and says nothing about the music. B is now an instrument still life (a glowing synth, drum machine or tape deck behind a notebook) on a bright dusty-teal wall, and no style shows hands.",
+    "v4_review": "2026-12-18: an outside review (docs/handoff/2026-12-18-thumbnail-and-music-prompt-extract.md) found the rules appended to every prompt (meta-instructions and 'no X' lists) made sterile renders, thin spaced letters and charcoal rooms vanish at phone size, and the unbranded one-object meme looks like stock art (the winners #19, #25 rely on brands). v4: images carry no text (the phrase is added at import over a dark scrim, bold unstroked white, thumbnail_art/overlay.py), so the clean image is also the video still; vivid warm-against-cool light with one focal subject; a back-view silhouette or distant figure is welcome (never a face or close-up hands); the meme style is gone; a train-window look is added. Style ids are kept so P2's history still applies."
   },
   "rules": [
-    "16:9 landscape YouTube thumbnail that still reads clearly at phone size: one clear subject, strong light-dark contrast, bright enough to read when small.",
-    "Minimal and uncluttered: no papers, posters, sketches or clutter on the walls or the desk; large calm empty areas.",
-    "No other text, letters, numbers, logos or watermarks besides the phrase given.",
-    "Every object is plain and unbranded: no brand names, logos or trademarks anywhere.",
-    "No real or famous person, no face and no hands; at most one tiny distant figure, never a person in the foreground."
+    "Write pure visual photography or cinematic art direction—never mention 'YouTube thumbnail', 'phone size', or lists of 'no X, no Y' exclusions inside the image prompt.",
+    "Every scene must have punchy color contrast (warm amber/gold against deep teal, cobalt, or electric cyan) and a bright, unmistakable focal point.",
+    "Never use dim, muddy charcoal-on-grey rooms. Always include a strong directional light source (sunbeams, glowing lamp pool, fireplace, neon reflections).",
+    "Human presence is encouraged ONLY as a back-view silhouette or distant figure (never a visible face or close-up hands).",
+    "Reserve a clean, high-contrast negative-space zone (upper third, upper-left, or upper-right) for clean, unstroked bold post-added text over a soft dark gradient scrim."
   ],
-  "text_policy": "Every phrase in texts is short, names focus or work (the channel is focus music for work, ADR-0044; mood words such as stillness or slow read as sleep or meditation), and makes no claim about brainwaves, Hz, ADHD, memory or health. The styles keep the brand's charcoal, graphite, warm amber and cool white (ADR-0044), except the neon city (saturated cyan and red neon, as the scan's cyberpunk winners #11, #12, #16) and the bright meme style.",
+  "text_policy": "Every phrase in texts is short (1 to 3 words, at most 20 characters), names focus or work (ADR-0044; mood words such as stillness or slow read as sleep or meditation), and makes no claim about brainwaves, Hz, ADHD, memory or health. The image itself carries no text: text_zone names the clean area the scene keeps open, where the import draws the phrase.",
   "styles": {
     "cinematic_workspace_vista": {
-      "label": "Open view from a minimal room",
-      "look": "open_view",
-      "evidence_ranks": [2, 5, 7, 10, 13, 17, 20, 22, 27, 29, 30],
-      "prompt": "Photorealistic wide cinematic photograph of a nearly empty, minimal modern room where a floor-to-ceiling window fills about 70 percent of the frame and opens onto {vista}. In the lower third, one simple desk with an open laptop and a small warm lamp, {accent}. Golden-hour or clear blue-hour light, a bright sky, strong warm-against-cool contrast, clean and calm, no people.",
-      "typography": "Across the open sky in the upper middle, render the words \"{text}\" in thin, elegant, very widely letter-spaced capital letters in soft white with a faint glow, large enough to read on a phone.",
-      "texts": ["DEEP FOCUS", "CALM WORK", "QUIET FOCUS", "MINIMAL FLOW", "FOCUS MUSIC"]
+      "label": "Sunlit or twilight desk with dramatic view",
+      "look": "aspirational_desk",
+      "prompt": "Cinematic wide-angle photograph inside a sleek modern studio with a massive floor-to-ceiling window overlooking {vista}. In the lower-right foreground, a clean desk with a glowing laptop, a warm lamp, {accent}, and the back-view silhouette of a lone focused person wearing over-ear headphones. Dramatic directional light pouring across the room, rich warm-against-cool color contrast, crisp editorial photography, clear open sky in the upper-left third.",
+      "text_zone": "upper_left",
+      "texts": [
+        "DEEP FOCUS",
+        "LOCK IN",
+        "DEEP WORK",
+        "STUDY FLOW",
+        "FLOW STATE"
+      ]
     },
     "electric_city_night": {
-      "label": "Neon city at night",
-      "look": "neon_city",
-      "evidence_ranks": [11, 12, 16, 24],
-      "prompt": "Cinematic digital art of a vast rain-wet futuristic city at night seen from high above: glowing towers, a deep black sky, saturated cyan and red-magenta neon reflecting on wet streets, volumetric fog, very high contrast. One small lone silhouette or motorbike in the lower foreground, no face visible.",
-      "typography": "Render the words \"{text}\" huge and bold in a heavy condensed sans-serif, stacked across the left half, bright white with a red-magenta neon glow, filling about half the frame width.",
-      "texts": ["NIGHT FOCUS", "DEEP WORK", "LATE SHIFT WORK", "SYSTEM FOCUS", "DARK FOCUS"]
-    },
-    "desk_instrument_still_life": {
-      "label": "Instrument still life on a writing desk",
-      "look": "instrument_still_life",
-      "evidence_ranks": [6, 4, 9],
-      "prompt": "Photorealistic still life seen from the side at eye level: a clean light-oak writing desk with an open notebook and a fountain pen resting across the page, and just behind it {object} glow a soft warm amber. A warm desk lamp lights the scene from the left. Behind the desk, a smooth, softly lit dusty-teal wall with plenty of calm empty space. Warm amber against cool teal, gentle shallow depth of field, quiet late-evening mood, bright and clean overall, no people and no hands.",
-      "typography": "In the empty upper half, render the words \"{text}\" in large, clean, widely letter-spaced white capital letters with a faint soft shadow, centred.",
-      "texts": ["ENTER DEEP FOCUS", "LOCK IN", "HYPERFOCUS", "FLOW STATE"],
-      "objects": ["a small plain unbranded vintage analog synthesizer whose keys and knobs", "a compact plain unbranded drum machine whose square pads", "a small plain unbranded cassette tape deck whose level meters"]
+      "label": "High-contrast rainy neon night",
+      "look": "neon_solitude",
+      "prompt": "Atmospheric cinematic photograph from a high-rise window overlooking a rain-drenched futuristic city at night: vivid electric cyan, magenta, and warm gold lights smearing across wet glass. In the lower foreground, a warm amber desk lamp and glowing laptop create a rich golden pool of light against the deep cobalt rainy skyline. Extreme warm-vs-cool contrast, sharp rain droplets, deep dark sky in the upper half.",
+      "text_zone": "top",
+      "texts": [
+        "LOCK IN",
+        "NIGHT FOCUS",
+        "DEEP WORK",
+        "FOCUS MODE",
+        "STAY LOCKED"
+      ]
     },
     "monumental_minimal": {
-      "label": "Monumental scale, one tiny figure",
+      "label": "Monumental architecture, dramatic light shaft",
       "look": "monumental",
-      "evidence_ranks": [8, 16, 18, 21, 23],
-      "prompt": "Epic minimalist cinematic image of an enormous brutalist structure rising over {vista}, dwarfing a single tiny human figure far away. Dusk light with one warm light source, huge empty negative space, a sense of silence and scale, photorealistic.",
-      "typography": "Render the word \"{text}\" in an elegant thin serif with wide letter spacing, centered in the empty sky, in warm off-white.",
-      "texts": ["FOCUS", "DEEP FOCUS", "FOCUS MODE", "FLOW STATE"]
-    },
-    "meme_object_lowercase": {
-      "label": "One object, lowercase caption",
-      "look": "meme_object",
-      "evidence_ranks": [19, 25],
-      "prompt": "Clean product-style studio photograph of {object} centered on a plain {background} background, soft natural shadow, lots of empty space, no other objects, crisp and bright like an internet meme image.",
-      "typography": "Below the object, render the text \"{text}\" in bold lowercase sans-serif letters ending with a period, in near-black, centered.",
-      "texts": ["focus.", "lock in.", "deep work.", "no distractions.", "one more hour."],
-      "objects": ["a pair of plain unbranded over-ear headphones", "a single steaming plain white ceramic coffee mug", "a plain unbranded matte black mechanical keyboard", "a simple brass desk lamp switched on", "a closed plain black notebook with a pen on top"]
+      "prompt": "Epic IMAX-style wide cinematic shot of a colossal minimalist concrete sanctuary rising over {vista}. A dramatic shaft of golden sunlight cuts diagonally across the massive stone facade, creating razor-sharp light and shadow. One tiny human silhouette stands on a distant overlook terrace. Rich burnt-orange and deep slate-blue palette, vast clean sky across the upper half.",
+      "text_zone": "top",
+      "texts": [
+        "DEEP WORK",
+        "HYPERFOCUS",
+        "DEEP FOCUS",
+        "FLOW STATE"
+      ]
     },
     "cozy_retreat_desk": {
-      "label": "Cozy cabin with a view",
-      "look": "cozy_cabin",
-      "evidence_ranks": [14],
-      "prompt": "Photorealistic cozy photograph of a warm wooden cabin room at dusk: a crackling fireplace, soft blankets on a chair, a glowing laptop on a low wooden desk, and a large window onto a snowy valley with small village lights. Warm amber light inside against cool blue outside, inviting and uncluttered, no people.",
-      "typography": "Across the window's sky, render the words \"{text}\" in soft white, widely letter-spaced capitals.",
-      "texts": ["WARM FOCUS", "DEEP WORK", "CABIN FOCUS", "FOCUS & WORK"]
+      "label": "Warm firelit retreat against icy storm",
+      "look": "cozy_contrast",
+      "prompt": "Vivid photorealistic wide shot inside a warm timber cabin during a dramatic blue-hour storm. A bright glowing fireplace bathes a clean wooden desk, open laptop, and warm mug in rich fiery orange light. Through a huge panoramic window, snow or heavy rain falls over a vivid deep-blue mountain landscape. Extreme fiery-orange versus ice-blue contrast, clean open twilight sky in the upper third.",
+      "text_zone": "top",
+      "texts": [
+        "DEEP FOCUS",
+        "WARM FOCUS",
+        "STUDY FLOW",
+        "DEEP WORK"
+      ]
+    },
+    "desk_instrument_still_life": {
+      "label": "Vibrant sunlit analog gear close-up",
+      "look": "hardware_pop",
+      "prompt": "Vibrant editorial photograph of {object} on a warm walnut desk beside an open notebook, shot at a dynamic three-quarter angle. Bright golden morning sunbeams slice across the metallic knobs and keys against a richly colored cobalt-blue or deep terracotta studio wall. Crisp highlights, tactile detail, punchy color saturation, clean empty wall across the upper half.",
+      "text_zone": "top",
+      "texts": [
+        "FLOW STATE",
+        "DEEP FOCUS",
+        "LOCK IN",
+        "WORK MODE"
+      ],
+      "objects": [
+        "a sleek matte-black analog synthesizer with warm amber LED indicators",
+        "a tactile aluminum studio drum machine with softly glowing amber pads",
+        "a vintage brushed-silver reel-to-reel tape deck beside matte-black studio headphones"
+      ]
+    },
+    "kinetic_journey_window": {
+      "label": "Motion-blurred train or transit window at dusk",
+      "look": "kinetic_transit",
+      "prompt": "Cinematic photograph from inside a sleek dimly lit train cabin gliding past {vista} at twilight. Vibrant golden and cyan exterior lights streak horizontally in smooth motion blur outside the huge window. On the small window table, an open laptop, headphones, and a warm coffee cup catch crisp reflections. Strong sense of forward momentum, open dark sky across the top third.",
+      "text_zone": "top",
+      "texts": [
+        "STAY LOCKED",
+        "DEEP FOCUS",
+        "FLOW STATE",
+        "ONE MORE HOUR"
+      ]
     }
   },
   "worlds": {
-    "architect_studio_night": {"accent": "with one rolled blueprint beside the laptop", "vista": "a city skyline at blue hour with the last orange light on the horizon"},
-    "drafting_table_dawn": {"accent": "with a single sheet of drafting paper and a pencil", "vista": "misty mountains in first golden light"},
-    "minimal_desk_monolith": {"accent": "and nothing else on the desk", "vista": "a calm sea under a pale sunrise sky"},
-    "observatory_workspace": {"accent": "with a slim telescope by the window", "vista": "a star-filled night sky above snowy peaks"},
-    "server_hall_glow": {"accent": "with one small glowing server light in the corner", "vista": "a coastline at blue hour with city lights along the shore"},
-    "circuit_grid_abstract": {"accent": "with thin glowing light lines on the floor", "vista": "an abstract landscape of light grids at dusk"},
-    "blueprint_hall": {"accent": "with one rolled blueprint beside the laptop", "vista": "a fjord under a soft golden evening sky"},
-    "rainy_night_desk": {"accent": "with a mug of tea and raindrops running down the glass", "vista": "a rain-streaked city at night with soft blurred lights"},
-    "sunrise_home_office": {"accent": "with a coffee cup and a small green plant", "vista": "quiet rooftops and trees in warm sunrise light"},
-    "late_night_library": {"accent": "with a stack of books and a green banker's lamp", "vista": "a moonlit stone courtyard seen past tall wooden bookshelves"},
-    "city_apartment_night": {"accent": "with a pair of headphones beside the laptop", "vista": "a city skyline at night with thousands of warm lit windows"},
-    "snowy_cabin_desk": {"accent": "with a steaming mug and a wool blanket over the chair", "vista": "a snowy forest valley at dusk with softly falling snow"},
-    "train_window_journey": {"accent": "and a paper coffee cup on the small table", "vista": "green hills and a river passing by in soft morning light"}
+    "rainy_night_desk": {
+      "accent": "and a steaming ceramic mug beside rain-streaked glass",
+      "vista": "a rain-drenched metropolis glowing with cyan and amber streetlights"
+    },
+    "sunrise_home_office": {
+      "accent": "with a coffee cup and a sunlit monstera leaf",
+      "vista": "misty mountain ridges bathed in bright golden-orange sunrise"
+    },
+    "late_night_library": {
+      "accent": "with a glowing green-glass banker's lamp and stacked hardcovers",
+      "vista": "a moonlit gothic courtyard framed by towering warm-lit bookshelves"
+    },
+    "city_apartment_night": {
+      "accent": "with studio headphones and a warm amber desk lamp",
+      "vista": "a dense glittering skyline under a deep electric-blue twilight sky"
+    },
+    "snowy_cabin_desk": {
+      "accent": "with a steaming mug and firelight flickering from the left",
+      "vista": "a snowy pine valley in deep cobalt blue hour"
+    },
+    "train_window_journey": {
+      "accent": "with a paper coffee cup on the window ledge",
+      "vista": "a glowing coastal city and twilight sea streaking past in motion blur"
+    },
+    "minimal_desk_monolith": {
+      "accent": "and a single glowing amber desk lamp",
+      "vista": "dramatic ocean cliffs under a blazing amber-and-indigo sunset"
+    }
   },
-  "default_world": {"accent": "and nothing else on the desk", "vista": "a calm ocean cliff at sunset"},
-  "meme_backgrounds": ["white", "light warm grey", "soft beige"]
+  "default_world": {
+    "accent": "and a warm glowing amber lamp",
+    "vista": "dramatic sunlit cliffs above a deep blue sea"
+  },
+  "meme_backgrounds": [
+    "terracotta orange",
+    "deep cobalt blue",
+    "warm mustard gold"
+  ]
 }

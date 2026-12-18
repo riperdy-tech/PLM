@@ -23,7 +23,7 @@ from experiments.validation.engine import promote_to_validated, validate_experim
 from music_factory.domain.models import GenerationRequest
 from music_factory.generation.prompts import build_generation_prompt
 from music_factory.ingestion.p3_adapter import adapt_track_spec
-from music_factory.providers.suno_manual import suno_styles
+from music_factory.providers.suno_manual import _GENRE_TAGS, suno_styles
 from plm_contracts.seams.c2 import ProductionDirectivePayload
 
 from tests.support.seams import directive_fields
@@ -80,21 +80,25 @@ def _terms(styles: str) -> list[str]:
 def test_songs_of_one_video_open_differently_and_stay_in_identity() -> None:
     video = _video("dir_div_a", ())
     assert len(video) == 12
-    # the genre opens every song (owner 2026-12-14); the song's own character follows
+    # the sub-style's own genre opens every song (owner 2026-12-14; outside review
+    # 2026-12-18: an authentic genre, never "focus music"); the song's character follows
     genres = {_terms(song["styles"])[0] for song in video}
-    assert len(genres) == 1 and next(iter(genres)).endswith("focus electronic"), genres
+    assert len(genres) == 1 and next(iter(genres)) in _GENRE_TAGS.values(), genres
     openings = [tuple(_terms(song["styles"])[1:4]) for song in video]
     assert len(set(openings)) == 12, openings
     assert len({opening[1] for opening in openings}) >= 3
     for song in video:
         styles = song["styles"]
-        assert len(styles) <= 500 and len(_terms(styles)) <= 20, styles
-        assert "instrumental, no vocals" in styles
+        # Suno v6: 120-250 characters of positive tags, "instrumental" last
+        assert 120 <= len(styles) <= 250 and len(_terms(styles)) <= 18, styles
+        assert styles.endswith(", instrumental") and styles.count("instrumental") == 1
         assert "_" not in styles
-        assert "no vocals" not in styles[:120] and "study" not in styles
+        assert "study" not in styles and not re.search(r"\bfocus\b", styles)
+        for absent in ("no vocals", "no drums", "background", "nothing that grabs"):
+            assert absent not in styles, (absent, styles)
         for jargon in ("mix", "master", "headroom", "peaks", "melody-first"):
             assert jargon not in styles, (jargon, styles)
-        assert re.sub(r"\bno vocals\b", "", styles).count("vocal") == 0
+        assert styles.count("vocal") == 0
         lead = str(song["direction"]["lead_instrument"]).replace("_", " ")
         assert styles.count(lead) == 1, (lead, styles)
 
@@ -126,7 +130,7 @@ def test_consecutive_videos_sound_different() -> None:
     assert not (combos[0] & combos[1]) and not (combos[1] & combos[2])
     textures = [{s["direction"]["texture"] for s in video} for video in videos]
     assert textures[0] != textures[1] != textures[2]
-    openings = [tuple(_terms(s["styles"])[:4]) for video in videos for s in video]
+    openings = [tuple(_terms(s["styles"])[:5]) for video in videos for s in video]
     assert len(set(openings)) == len(openings) == 36
     ranges = {(v[0]["genome"].bpm.min_bpm, v[0]["genome"].bpm.max_bpm) for v in videos}
     assert len(ranges) == 3
@@ -166,9 +170,10 @@ def test_a_spec_without_the_song_character_compiles_exactly_as_before() -> None:
 
 
 def test_a_focus_song_is_background_music_not_a_song() -> None:
-    """Owner, 2026-12-04: a focus song came back as a melody. Every focus song names its
-    texture and scene before its lead, and its harmony, arrangement and groove come from
-    the calm focus sets (no melody-first opening, no lead entry or lift, no busy groove)."""
+    """Owner, 2026-12-04: a focus song came back as a melody. Its harmony, arrangement
+    and groove come from the calm focus sets (no melody-first opening, no lead entry or
+    lift, no busy groove). Outside review 2026-12-18: the drums, bass and pads come
+    before the lead, which is named last of the instruments, and soft."""
     from experiments.materialization.arrangements import (
         _BUSY_GROOVES,
         _FOCUS_ARCS,
@@ -182,5 +187,9 @@ def test_a_focus_song_is_background_music_not_a_song() -> None:
         assert direction["rhythmic_feel"] not in _BUSY_GROOVES
         styles = song["styles"]
         lead = direction["lead_instrument"].replace("_", " ")
-        assert styles.index(direction["texture"]) < styles.index(lead), styles
+        assert lead in styles, styles
+        for other in direction["instrumentation"]:
+            other = other.replace("_", " ")
+            if other != lead.replace("_", " ") and other in styles:
+                assert styles.index(other) < styles.index(lead), (other, styles)
         assert "melody-first" not in styles and "melody:" not in styles

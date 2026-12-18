@@ -49,7 +49,7 @@ def test_packaging_rotates_least_recently_used_when_history_is_given() -> None:
     used = {"visual_motion_profile": ("slow_parallax", "static_ambient"),
             "thumbnail_family": ("cinematic_workspace_vista", "electric_city_night",
                                  "desk_instrument_still_life", "monumental_minimal",
-                                 "meme_object_lowercase"),
+                                 "kinetic_journey_window"),
             "title_archetype": ("activity_genre", "mood_context")}
     rotated = build_genome_from_directive(directive, recent_packaging=used)
     assert rotated.visual_motion_profile == "subtle_loop"

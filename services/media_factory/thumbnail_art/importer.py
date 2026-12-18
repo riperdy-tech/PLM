@@ -7,6 +7,11 @@ picture is the thumbnail, with no waveform or motion) and passes the same post-r
 as the first render, or the package keeps waiting. On success the package offers only
 the owner's art (the picked one first, else A, the style P2 chose), carries the still video, and goes
 ``ready_for_publish``.
+
+A job written from guide 2026-12-18 or later names each picture's ``text_zone``: its
+thumbnail gets the phrase drawn there (``overlay.py``), while the video stays the clean
+image. An older job has no zone; its images already carry their text and are not
+drawn on again.
 """
 
 from __future__ import annotations
@@ -60,7 +65,8 @@ def import_owner_art(session: Session, store: ArtifactStore, toolchain: MediaToo
         if path is None:
             problems.append(f"{key}: no image saved (expected {key[-1].upper()}.png)")
             continue
-        result = check_image(path.read_bytes())
+        result = check_image(path.read_bytes(), phrase=variant.get("text"),
+                             zone=variant.get("text_zone"))
         if result.problem is not None:
             problems.append(f"{key} ({path.name}): {result.problem}")
         else:
@@ -108,7 +114,9 @@ def import_owner_art(session: Session, store: ArtifactStore, toolchain: MediaToo
                 source_assets=[f"owner_art:{variant['style_id']}"], uri=stored.uri,
                 checksum=stored.sha256, text_payload=variant["text"],
                 width=SIZE[0], height=SIZE[1],
-                layout_version=f"owner_art+{job['guide_version']}", now=now))
+                layout_version=(f"owner_art+{job['guide_version']}"
+                                + ("+overlay-v1" if variant.get("text_zone") else "")),
+                now=now))
         offered.append({"id": key, "uri": stored.uri, "checksum": stored.sha256,
                         "width": SIZE[0], "height": SIZE[1]})
     assert pkg.lineage is not None  # an assembled package always has lineage

@@ -81,7 +81,7 @@ def test_a_prompt_change_keeps_the_name_and_the_text_first_written(tmp_path: Pat
     record = json.loads((tmp_path / f"{TRACK}.songs.json").read_text(encoding="utf-8"))
     assert record["songs"]["v1"]["prompt"] == "energy: low. groove: slow pulse"
     assert record["songs"]["v2"]["prompt"] == "energy: low. groove: other"
-    assert "other, low energy" in _sheet(tmp_path) and "high energy" not in _sheet(tmp_path)
+    assert "other, instrumental" in _sheet(tmp_path) and "high" not in _sheet(tmp_path)
     response = adapter.generate(_request("v1", prompt="energy: high"))
     assert response.audio_data == (tmp_path / f"{TRACK}-v1.wav").read_bytes()
 
@@ -205,9 +205,10 @@ def test_the_variant_instructions_read_as_plain_style_phrases() -> None:
     styles = suno_styles(GenerationRequest(track_spec_id="t", experiment_id="e",
                                            prompt=prompt, vocal_mode="instrumental"))
     assert styles == (
-        "low energy, space between phrases, short phrases with rests and light accents, "
+        "space between phrases, short phrases with rests and light accents, "
         "soft piano moving between foreground and background, phrase density and "
-        "dynamics changing across sections, its own placement of phrases and rests")
+        "dynamics changing across sections, its own placement of phrases and rests, "
+        "instrumental")
     for word in ("declared", "supplied", "constraints", "interpretation"):
         assert word not in styles
 

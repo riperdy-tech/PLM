@@ -6,6 +6,7 @@ hold, the job folder and the release, not the art itself or a real render.
 from __future__ import annotations
 
 import io
+import itertools
 import json
 from datetime import UTC, datetime
 from pathlib import Path
@@ -20,11 +21,13 @@ from media_factory.storage.repositories import get_media_package_by_id
 from media_factory.thumbnail_art.guide import (
     ART_VARIANTS,
     DEFAULT_STYLE,
+    TEXT_ZONES,
     build_prompts,
     load_style_guide,
 )
 from media_factory.thumbnail_art.importer import import_owner_art
 from media_factory.thumbnail_art.inbox import MAX_BYTES, check_image, write_job
+from media_factory.thumbnail_art.overlay import HEIGHT_CAP, add_text
 from PIL import Image
 from plm_contracts.seams.c6 import MediaPackagePayload
 from plm_platform.clock import FixedClock
@@ -53,7 +56,7 @@ def _png(size: tuple[int, int], *, flat: bool = False) -> bytes:
 
 def test_variant_a_is_p2s_style_and_b_c_are_two_other_styles() -> None:
     prompts = build_prompts(GUIDE, package_id="mpkg_1", thumbnail_family="electric_city_night",
-                            visual_world="observatory_workspace")
+                            visual_world="rainy_night_desk")
     assert [p.variant_key for p in prompts] == list(ART_VARIANTS)
     assert prompts[0].style_id == "electric_city_night"
     assert len({p.style_id for p in prompts}) == 3
@@ -61,12 +64,14 @@ def test_variant_a_is_p2s_style_and_b_c_are_two_other_styles() -> None:
     assert len({p.text.casefold() for p in prompts}) == 3
     for p in prompts:
         assert p.text in GUIDE.styles[p.style_id]["texts"]
-        assert f'"{p.text}"' in p.prompt
-        assert all(rule in p.prompt for rule in GUIDE.rules)
+        # guide 2026-12-18: the scene only; the phrase is drawn at import in its zone
+        assert p.text not in p.prompt and '"' not in p.prompt
+        assert not any(rule in p.prompt for rule in GUIDE.rules)
+        assert p.text_zone == GUIDE.styles[p.style_id]["text_zone"] in TEXT_ZONES
         assert "pinned" not in p.prompt and "{" not in p.prompt
     assert prompts == build_prompts(GUIDE, package_id="mpkg_1",
                                     thumbnail_family="electric_city_night",
-                                    visual_world="observatory_workspace")
+                                    visual_world="rainy_night_desk")
 
 
 def test_every_package_gets_three_different_looks_and_phrases() -> None:
@@ -81,8 +86,43 @@ def test_every_package_gets_three_different_looks_and_phrases() -> None:
             assert len({GUIDE.styles[p.style_id]["look"] for p in prompts}) == 3
             assert len({p.text.casefold() for p in prompts}) == 3
     vista = build_prompts(GUIDE, package_id="mpkg_1", thumbnail_family=DEFAULT_STYLE,
-                          visual_world="observatory_workspace")[0]
-    assert GUIDE.worlds["observatory_workspace"]["vista"] in vista.prompt
+                          visual_world="snowy_cabin_desk")[0]
+    assert GUIDE.worlds["snowy_cabin_desk"]["vista"] in vista.prompt
+
+
+def test_the_guide_has_no_meme_style_and_welcomes_a_back_view_figure() -> None:
+    """Outside review 2026-12-18: an unbranded one-object meme reads as stock art, and a
+    back-view silhouette lets the viewer project themself into the scene."""
+    assert "meme_object_lowercase" not in GUIDE.styles
+    assert "back-view silhouette" in GUIDE.styles[DEFAULT_STYLE]["prompt"]
+
+
+def test_the_phrase_is_drawn_in_its_zone_within_the_height_cap() -> None:
+    """Bold white text over a darker scrim; a short phrase in the narrow face never grows
+    past the cap: one line across the top, up to two lines at a side."""
+    base = Image.new("RGB", (1280, 720), (90, 120, 150))
+    cap = HEIGHT_CAP * 720
+    for zone, phrase, lines in (("top", "LOCK IN", 1), ("upper_left", "ONE MORE HOUR", 2),
+                                ("upper_right", "DEEP FOCUS", None)):
+        out = add_text(base, phrase, zone)
+        assert out.size == base.size
+        white = [y for y in range(720)
+                 if any(min(out.getpixel((x, y))) > 245 for x in range(0, 1280, 2))]
+        assert white and white[-1] - white[0] <= cap, zone
+        rows = sum(1 for a, b in itertools.pairwise(white) if b - a > 1) + 1
+        assert lines is None or rows == lines, (zone, rows)
+        corner = (5, 5) if zone != "upper_right" else (1274, 5)
+        assert sum(out.getpixel(corner)) < sum(base.getpixel(corner))  # the scrim
+    left = add_text(base, "DEEP FOCUS", "upper_left")
+    assert max(x for x in range(1280) if min(left.getpixel((x, 60))) > 245) < 640
+
+
+def test_check_image_draws_the_phrase_only_when_a_zone_is_given() -> None:
+    raw = _png((1920, 1080))
+    plain = check_image(raw)
+    drawn = check_image(raw, phrase="DEEP FOCUS", zone="top")
+    assert plain.problem is None and drawn.problem is None and plain.data != drawn.data
+    assert check_image(raw, phrase="DEEP FOCUS").data == plain.data  # an old job: no zone
 
 
 def test_an_unknown_style_or_world_falls_back_to_the_guide_default() -> None:
@@ -134,6 +174,8 @@ def test_a_written_job_is_never_rewritten(tmp_path: Path) -> None:
                        prompts=prompts)
     first = (folder / "job.json").read_text(encoding="utf-8")
     assert "A.png" in (folder / "PROMPTS.md").read_text(encoding="utf-8")
+    assert "no text" in (folder / "PROMPTS.md").read_text(encoding="utf-8")
+    assert all(v["text_zone"] in TEXT_ZONES for v in json.loads(first)["variants"])
     write_job(tmp_path, package_id="mpkg_3", title="Other", guide_version="g2",
               prompts=prompts[:1])
     assert (folder / "job.json").read_text(encoding="utf-8") == first
@@ -244,6 +286,16 @@ def test_a_package_waits_for_art_and_the_import_releases_it(tmp_path: Path) -> N
         assert released.render_report["video_master"]["checksum"] == released.video_checksum
         assert released.render_report["qa"]["passed"] is True
         assert store.get(released.video_master_uri).startswith(b"STAND-IN STILL VIDEO")
+        # The thumbnail carries the phrase; the video was rendered from the clean file.
+        assert store.get(released.thumbnails[0]["uri"]) != check_image(
+            (folder / "A.png").read_bytes()).data
+        with factory() as session:
+            from media_factory.storage.repositories import list_thumbnail_variants
+
+            layouts = {t.layout_version for t in list_thumbnail_variants(
+                session, pkg.media_package_id)}
+        assert {x for x in layouts if x.startswith("owner_art")} == {
+            f"owner_art+{GUIDE.guide_version}+overlay-v1"}
 
         with factory() as session:
             replay = assemble_and_persist(
@@ -301,7 +353,7 @@ def test_a_still_video_that_fails_qa_keeps_the_package_waiting(tmp_path: Path) -
 def test_every_phrase_says_focus_or_work() -> None:
     """The channel is focus music for work (ADR-0044): 'STILLNESS' or 'SILENT HOURS'
     read as sleep or meditation, so every phrase names focus, work, flow or locking in."""
-    words = ("focus", "work", "flow", "lock in", "distraction", "hour")
+    words = ("focus", "work", "flow", "lock", "distraction", "hour")
     for style_id, style in GUIDE.styles.items():
         for text in style["texts"]:
             assert any(w in text.casefold() for w in words), (style_id, text)

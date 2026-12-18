@@ -28,6 +28,7 @@ from plm_platform.dashboard.director import (
     claude_argv,
     director_from_env,
     exclude_problem,
+    exclude_text,
     parse_cli_output,
     styles_problem,
     waiting_songs,
@@ -38,49 +39,59 @@ from tests.unit.test_dashboard_studio import PKG, _studio
 NOW = datetime(2026, 11, 27, 9, tzinfo=UTC)
 FACTS = Facts(bpm=84, key="D minor", moods=("focused", "calm"), seconds=180,
               instrumental=True)
-GOOD = ("instrumental, no vocals, focus music, focused calm mood, 84 BPM, key of D minor, "
-        "soft felt piano lead over a dusty half-time beat, warm tape hiss")
+GOOD = ("deep future garage, focused calm, 84 BPM, D minor, soft half-time drums, round "
+        "sub bass, warm pads, soft analog pluck, warm tape hiss, instrumental")
 
 
 # -- the checks ------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("text", [
-    GOOD,
-    "Instrumental only, no vocals, about 180 seconds long. deep pads, focus music.",
-    "instrumental, without vocals, focus music, glassy arpeggios, no vocals or lyrics",
-    "instrumental, no vocals, 84bpm, rolling sub bass, hopeful and uplifting focus music",
-    "warm pads, focus music, no catchy melody, never a soaring lead, instrumental, no vocals",
+@pytest.mark.parametrize(("text", "box"), [
+    (GOOD, "Styles"),
+    ("minimal dub electronica, hopeful and uplifting, 84bpm, rolling sub bass, instrumental",
+     "Styles"),
+    ("warm pads, no catchy melody, never a soaring lead, steady muted kick, instrumental.",
+     "Styles"),
+    # Flow Music's Prompt box (an older run) may still say "no vocals" in plain words
+    ("Instrumental only, no vocals, about 180 seconds long. deep pads, focus music.",
+     "Prompt"),
+    ("instrumental, without vocals, focus music, glassy arpeggios, no vocals or lyrics",
+     "Prompt"),
 ])
-def test_a_text_that_keeps_the_facts_is_accepted(text: str) -> None:
-    assert styles_problem(text, FACTS) is None
+def test_a_text_that_keeps_the_facts_is_accepted(text: str, box: str) -> None:
+    assert styles_problem(text, FACTS, box=box) is None
 
 
 @pytest.mark.parametrize(("text", "why"), [
-    ("soft piano, no vocals, 84 BPM", "instrumental"),
-    ("instrumental, warm piano, 84 BPM", "no vocals"),
-    ("instrumental, no vocals, airy female vocals in the chorus", "vocal"),
-    ("instrumental, no vocals, a rap verse over pads", "vocal"),
-    ("instrumental, no vocals, distant choir swells", "vocal"),
-    ("instrumental, no vocals, sung hook", "vocal"),
-    ("instrumental, no vocals, dark mood, heavy pads", "mood"),
-    ("instrumental, no vocals, melancholic piano", "mood"),
-    ("instrumental, no vocals, 90 BPM groove", "BPM"),
-    ("instrumental, no vocals, key of E minor", "key"),
-    ("instrumental, no vocals, about 240 seconds long", "length"),
-    ("instrumental, no vocals, " + "soft pads, " * 100, "1000"),
-    ("instrumental, no vocals, see https://example.com for the sound", "URL"),
-    ("instrumental, no vocals, in the style of a famous producer", "artist"),
-    ("instrumental, no vocals, sounds like Burial", "artist"),
-    ("instrumental, no vocals, like Tycho with warm pads", "artist"),
+    ("soft piano, 84 BPM", "instrumental"),
+    ("airy female vocals in the chorus, instrumental", "vocal"),
+    ("a rap verse over pads, instrumental", "vocal"),
+    ("distant choir swells, instrumental", "vocal"),
+    ("sung hook, instrumental", "vocal"),
+    ("dark mood, heavy pads, instrumental", "mood"),
+    ("melancholic piano, instrumental", "mood"),
+    ("90 BPM groove, instrumental", "BPM"),
+    ("key of E minor, instrumental", "key"),
+    ("about 240 seconds long, instrumental", "length"),
+    ("soft pads, " * 100 + "instrumental", "1000"),
+    ("soft pads, " * 30 + "instrumental", "300"),
+    ("see https://example.com for the sound, instrumental", "URL"),
+    ("in the style of a famous producer, instrumental", "artist"),
+    ("sounds like Burial, instrumental", "artist"),
+    ("like Tycho with warm pads, instrumental", "artist"),
+    # outside review 2026-12-18: Suno v6 adds what Styles names
+    ("warm pads, 84 BPM, instrumental, no vocals", "no vocals"),
+    ("warm pads, no drums, instrumental", "no drums"),
+    ("downtempo focus music, warm pads, instrumental", "focus music"),
+    ("warm pads, background listening, instrumental", "background listening"),
+    ("warm pads, nothing that grabs attention, instrumental", "nothing that grabs"),
+    ("instrumental, warm pads, soft kick", "end with instrumental"),
     # owner 2026-12-04: a focus track that came back as a song
-    ("instrumental, no vocals, warm pads, " + "soft hiss, " * 30 + "focus music", "focus"),
-    ("soft vibraphone lead over the lamp, focus music, instrumental, no vocals", "melody"),
-    ("cascading pluck arpeggio, focus music, instrumental, no vocals", "melody"),
-    ("warm pads, focus music, melody-first opening, instrumental, no vocals", "melody"),
-    ("warm pads, focus music, a catchy hook, instrumental, no vocals", "melody"),
-    ("warm pads, focus music, melody: call-and-response fragments, instrumental, no vocals",
-     "melody"),
+    ("soft vibraphone lead over the lamp, warm pads, instrumental", "melody"),
+    ("cascading pluck arpeggio, warm pads, instrumental", "melody"),
+    ("warm pads, melody-first opening, instrumental", "melody"),
+    ("warm pads, a catchy hook, instrumental", "melody"),
+    ("warm pads, melody: call-and-response fragments, instrumental", "melody"),
 ])
 def test_a_text_that_breaks_a_rule_is_refused(text: str, why: str) -> None:
     problem = styles_problem(text, FACTS)
@@ -89,8 +100,32 @@ def test_a_text_that_breaks_a_rule_is_refused(text: str, why: str) -> None:
 
 def test_a_named_key_is_refused_when_the_spec_names_no_key() -> None:
     open_key = Facts(bpm=84, key=None, moods=("calm",), seconds=180, instrumental=True)
-    assert styles_problem("instrumental, no vocals, A minor pads", open_key) is not None
-    assert styles_problem("instrumental, no vocals, focus music, minor pads", open_key) is None
+    assert styles_problem("A minor pads, instrumental", open_key) is not None
+    assert styles_problem("minor pads, instrumental", open_key) is None
+
+
+def test_a_text_keeps_to_the_instruments_of_the_videos_templates() -> None:
+    """Outside review 2026-12-18: Claude gave one video 27 leads (pan flute, trumpet,
+    xylophone...). A text names only instruments some song of the video already has, and
+    a template's "soft flute" allows a flute, not a pan flute."""
+    templates = ["deep chillstep, calm, soft felt piano, warm pads, instrumental",
+                 "deep chillstep, calm, soft flute, warm pads, instrumental"]
+    ok = "deep chillstep, calm, 84 BPM, soft felt piano, airy flute, instrumental"
+    assert styles_problem(ok, FACTS, templates=templates) is None
+    for text, named in (("deep chillstep, soft trumpet, warm pads, instrumental", "trumpet"),
+                        ("deep chillstep, pan flute, warm pads, instrumental", "pan flute"),
+                        ("deep chillstep, music boxes, warm pads, instrumental", "music box")):
+        problem = styles_problem(text, FACTS, templates=templates)
+        assert problem is not None and repr(named) in problem, problem
+    assert styles_problem("organic downtempo, warm pads, instrumental", FACTS,
+                          templates=templates) is None  # "organic" is not an organ
+
+
+def test_claudes_exclude_starts_with_the_vocal_items() -> None:
+    assert exclude_text("harsh lead synth, Vocals, EDM drop", "vocals, singing, choir") == (
+        "vocals, singing, choir, harsh lead synth, EDM drop")
+    assert exclude_text("a, b, c, d", "vocals, singing, choir, drums, percussion") == (
+        "vocals, singing, choir, drums, percussion, a")
 
 
 def test_an_exclude_may_name_vocals_but_not_the_instrumental_itself() -> None:
@@ -141,7 +176,7 @@ def _director(tmp_path: Path, runner: Any) -> Director:
 
 
 def _answer(stems: list[str], texts: list[str] | None = None) -> dict[str, Any]:
-    texts = texts or [GOOD, GOOD.replace("felt piano", "glass marimba")]
+    texts = texts or [GOOD, GOOD.replace("soft analog pluck", "glassy fm bells")]
     return {"songs": [{"stem": s, "styles": t, "exclude": "vocals, harsh hi-hats"}
                       for s, t in zip(stems, texts, strict=True)],
             "review": "Song 1 leads with piano, song 2 with marimba; both away from the "
@@ -213,9 +248,9 @@ def test_claude_writes_each_songs_styles_once_and_p4_keeps_showing_them(
     assert first["written_by"] == "claude" and "lead 1" in first["template_prompt"]
     assert first["lines"][1] == GOOD
     assert first["lines"][0].startswith(f"Styles ({len(GOOD)} characters;")
-    assert "Exclude styles: vocals, harsh hi-hats" in first["lines"]
+    assert "Exclude styles: vocals, singing, choir, harsh hi-hats" in first["lines"]
     sheet = (music / "trk_1.prompts.txt").read_text(encoding="utf-8")
-    assert GOOD in sheet and "glass marimba" in sheet and "lead 1" not in sheet
+    assert GOOD in sheet and "glassy fm bells" in sheet and "lead 1" not in sheet
 
     # The Studio shows the texts and who wrote them.
     page = studio.project(2)
@@ -424,8 +459,6 @@ ART_HOLD = {"case_id": "case_art", "reason_code": "THUMBNAIL_ART_AWAITED",
 SCENE = ("Photorealistic wide view from a glass studio high above a misty pine valley at "
          "first light, a single walnut desk with a closed laptop, pale gold sun against "
          "cool grey fog, huge empty sky, no people")
-LETTERING = ("Across the empty sky, render \"MORNING SHIFT\" in thin widely spaced white "
-             "capitals with a faint glow.")
 
 
 def _p6_job(inbox: Path, package_id: str) -> None:
@@ -457,8 +490,8 @@ def _art_wired(tmp_path: Path, runner: Any) -> tuple[Any, Path]:
 def _art_answer(phrases: tuple[str, str, str] = ("MORNING SHIFT", "WORK BLOCK",
                                                   "CLEAR DESK")) -> dict[str, Any]:
     return {"pictures": [
-        {"letter": letter, "scene": f"{SCENE}, picture {letter}",
-         "lettering": LETTERING.replace("MORNING SHIFT", phrase), "phrase": phrase}
+        {"letter": letter, "scene": f"{SCENE}, picture {letter}", "phrase": phrase,
+         "text_zone": "upper_left" if letter == "A" else "top"}
         for letter, phrase in zip("ABC", phrases, strict=True)],
         "review": "A dawn valley, B and C away from last week's night city."}
 
@@ -468,26 +501,28 @@ def _log(tmp_path: Path) -> list[dict[str, Any]]:
         encoding="utf-8").splitlines()]
 
 
-@pytest.mark.parametrize(("scene", "lettering", "phrase", "why"), [
-    (SCENE, LETTERING, "MORNING SHIFT", None),
-    (SCENE, LETTERING.replace("MORNING SHIFT", "focus."), "focus.", None),
-    (SCENE + ", no hands or faces", LETTERING, "MORNING SHIFT", None),
-    (SCENE, LETTERING.replace("MORNING SHIFT", "40 HZ FOCUS"), "40 HZ FOCUS", "phrase"),
-    (SCENE, LETTERING.replace("MORNING SHIFT", "SLEEP DEEP"), "SLEEP DEEP", "sleep"),
-    (SCENE, LETTERING.replace("MORNING SHIFT", "ADHD FOCUS"), "ADHD FOCUS", "claim"),
-    (SCENE, LETTERING.replace("MORNING SHIFT", "FOUR WORD FOCUS PHRASE"),
-     "FOUR WORD FOCUS PHRASE", "phrase"),
-    (SCENE, LETTERING, "DEEP FOCUS", "quote"),  # the lettering names another phrase
-    (SCENE, LETTERING + " Add \"NEW\" below.", "MORNING SHIFT", "quote"),
-    (SCENE + ", a sign reading \"OPEN\"", LETTERING, "MORNING SHIFT", "scene quotes"),
-    (SCENE + ", two hands typing on a keyboard", LETTERING, "MORNING SHIFT", "hands"),
-    (SCENE + ", see www.example.com", LETTERING, "MORNING SHIFT", "URL"),
-    (SCENE + ", in the style of a famous photographer", LETTERING, "MORNING SHIFT", "artist"),
-    (SCENE * 12, LETTERING, "MORNING SHIFT", "1800"),
+@pytest.mark.parametrize(("scene", "phrase", "zone", "why"), [
+    (SCENE, "MORNING SHIFT", "top", None),
+    (SCENE, "focus.", "upper_left", None),
+    (SCENE + ", no hands or faces", "MORNING SHIFT", "upper_right", None),
+    # outside review 2026-12-18: a back-view figure is welcome
+    (SCENE + ", the back-view silhouette of a person wearing headphones at the desk",
+     "LOCK IN", "upper_left", None),
+    (SCENE, "40 HZ FOCUS", "top", "phrase"),
+    (SCENE, "SLEEP DEEP", "top", "sleep"),
+    (SCENE, "ADHD FOCUS", "top", "claim"),
+    (SCENE, "FOUR WORD FOCUS PHRASE", "top", "phrase"),
+    (SCENE, "CONCENTRATION SESSION", "top", "20 characters"),
+    (SCENE, "MORNING SHIFT", "lower_left", "text zone"),
+    (SCENE + ", a sign reading \"OPEN\"", "MORNING SHIFT", "top", "scene quotes"),
+    (SCENE + ", two hands typing on a keyboard", "MORNING SHIFT", "top", "hands"),
+    (SCENE + ", see www.example.com", "MORNING SHIFT", "top", "URL"),
+    (SCENE + ", in the style of a famous photographer", "MORNING SHIFT", "top", "artist"),
+    (SCENE * 12, "MORNING SHIFT", "top", "1800"),
 ])
-def test_a_picture_is_checked_before_it_is_used(scene: str, lettering: str, phrase: str,
+def test_a_picture_is_checked_before_it_is_used(scene: str, phrase: str, zone: str,
                                                 why: str | None) -> None:
-    problem = art_problem(scene, lettering, phrase)
+    problem = art_problem(scene, phrase, zone)
     if why is None:
         assert problem is None, problem
     else:
@@ -495,7 +530,7 @@ def test_a_picture_is_checked_before_it_is_used(scene: str, lettering: str, phra
 
 
 def test_a_phrase_of_a_recent_video_is_refused() -> None:
-    problem = art_problem(SCENE, LETTERING, "MORNING SHIFT", taken=["morning shift"])
+    problem = art_problem(SCENE, "MORNING SHIFT", "top", taken=["morning shift"])
     assert problem is not None and "repeats" in problem
 
 
@@ -509,12 +544,14 @@ def test_claude_writes_the_three_picture_prompts_once(tmp_path: Path) -> None:
 
     (call,) = runner.calls
     sent = call["prompt"]
-    assert "Open view from a minimal room" in sent  # A's look (the guide's default)
+    assert "Sunlit or twilight desk with dramatic view" in sent  # A's look (the default)
+    assert "Write pure visual photography" in sent  # the guide's rules, as context
+    assert "alpine valley at golden hour" in sent  # a gold-standard example
     assert template["variants"][1]["prompt"][:60] in sent  # the template, to move away from
     assert old["variants"][0]["text"] in sent and old["title"] in sent  # the last video
     assert "Downtempo synth" in sent
     # A/B/C are tested against each other: only A is set in the video's world.
-    assert "only A is set in the video's visual world" in call["system"]
+    assert "Only A uses the video's visual world" in call["system"]
     assert sent.count("outside the video's visual world") == 2
     job = json.loads((art / PKG / "job.json").read_text(encoding="utf-8"))
     assert job["written_by"] == "claude" and job["director"]["model"] == "claude-test-model"
@@ -526,8 +563,9 @@ def test_claude_writes_the_three_picture_prompts_once(tmp_path: Path) -> None:
         assert after["variant_key"] == before["variant_key"]
         assert after["template_prompt"] == before["prompt"]
         assert after["template_text"] == before["text"]
-        assert after["prompt"].startswith(f"{SCENE}, picture {letter}")
-        assert after["prompt"].endswith("never a person in the foreground.")  # the rules
+        # guide 2026-12-18: the scene only, and where the import draws the phrase
+        assert after["prompt"] == f"{SCENE}, picture {letter}"
+        assert after["text_zone"] == ("upper_left" if letter == "A" else "top")
     assert [v["text"] for v in job["variants"]] == ["MORNING SHIFT", "WORK BLOCK", "CLEAR DESK"]
     md = (art / PKG / "PROMPTS.md").read_text(encoding="utf-8")
     assert md.count(SCENE) == 3 and '(text: "WORK BLOCK")' in md
@@ -643,9 +681,9 @@ def test_the_listening_labels_summary_reaches_the_song_brief(
 def test_a_text_with_too_many_phrases_is_refused() -> None:
     """Owner 2026-12-14: Suno follows a short text better than a long one."""
     facts = Facts(bpm=84, key="D minor", moods=("focused",), seconds=180, instrumental=True)
-    short = ("downtempo synth, focus music, focused mood, warm pads, soft felt piano in the "
-             "background, 84 BPM, key of D minor, instrumental, no vocals")
+    short = ("downtempo synth electronica, focused, 84 BPM, D minor, soft drums, round bass, "
+             "warm pads, soft pluck, instrumental")
     assert styles_problem(short, facts) is None
-    long = short + ", " + ", ".join(f"soft texture {n}" for n in range(PHRASES_MAX))
-    assert styles_problem(long, facts) == (
+    long = short + ", " + ", ".join(f"pad {n}" for n in range(PHRASES_MAX))
+    assert styles_problem(long, facts, box="Prompt") == (
         f"has {len(long.split(','))} phrases (at most {PHRASES_MAX})")

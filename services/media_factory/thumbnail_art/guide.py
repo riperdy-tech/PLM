@@ -13,6 +13,12 @@ from each other (an open-view room, a neon city, monumental scale, ...), with th
 different phrases, so a YouTube "Test & Compare" run tests genuinely different pictures
 (guide 2026-11-05: three variants of one dark room taught nothing). Every choice is a
 stable hash of the package id: the same package always gets the same prompts.
+
+Guide 2026-12-18 (outside review): a prompt is the scene only. It asks for no text, and the
+guide's rules are not appended (meta-instructions and "no X" lists made sterile images);
+the rules go to the art director as context instead. Each style names a ``text_zone``, the
+clean area its scene keeps open, where the import draws the phrase (``overlay.py``), so
+the clean image is also the video's still picture.
 """
 
 from __future__ import annotations
@@ -23,14 +29,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
 
-__all__ = ["ART_VARIANTS", "DEFAULT_STYLE", "GUIDE_PATH", "ArtPrompt", "StyleGuide",
-           "build_prompts", "load_style_guide"]
+__all__ = ["ART_VARIANTS", "DEFAULT_STYLE", "GUIDE_PATH", "TEXT_ZONES", "ArtPrompt",
+           "StyleGuide", "build_prompts", "load_style_guide"]
 
 GUIDE_PATH: Final[Path] = Path(__file__).with_name("styles.json")
 ART_VARIANTS: Final[tuple[str, ...]] = ("art_a", "art_b", "art_c")
 DEFAULT_STYLE: Final[str] = "cinematic_workspace_vista"
 """Variant A's style when P2 names none or one the guide does not hold: the scan's
 most frequent winner (11 of the top 30)."""
+TEXT_ZONES: Final[tuple[str, ...]] = ("upper_left", "upper_right", "top")
+"""Where the import may draw a picture's phrase (the area its scene keeps clean)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,6 +47,7 @@ class ArtPrompt:
     style_id: str
     text: str
     prompt: str
+    text_zone: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,8 +68,9 @@ def load_style_guide(path: Path = GUIDE_PATH) -> StyleGuide:
     if DEFAULT_STYLE not in styles or len(styles) < len(ART_VARIANTS):
         raise ValueError(f"{path}: needs {DEFAULT_STYLE} and at least three styles")
     for style_id, style in styles.items():
-        if not style.get("texts") or "{text}" not in style.get("typography", ""):
-            raise ValueError(f"{path}: style {style_id} needs texts and a {{text}} typography")
+        if not style.get("texts") or style.get("text_zone") not in TEXT_ZONES:
+            raise ValueError(f"{path}: style {style_id} needs texts and a text_zone of "
+                             f"{', '.join(TEXT_ZONES)}")
     return StyleGuide(
         guide_version=str(raw["guide_version"]), rules=tuple(raw["rules"]), styles=styles,
         worlds=raw["worlds"], default_world=raw["default_world"],
@@ -92,7 +102,6 @@ def build_prompts(guide: StyleGuide, *, package_id: str, thumbnail_family: str |
         if len(chosen) < len(ART_VARIANTS) and style_id not in chosen:
             chosen.append(style_id)
     world = guide.worlds.get(visual_world, guide.default_world)
-    rules = " ".join(guide.rules)
     prompts: list[ArtPrompt] = []
     used: set[str] = set()
     for variant_key, style_id in zip(ART_VARIANTS, chosen, strict=False):
@@ -106,6 +115,6 @@ def build_prompts(guide: StyleGuide, *, package_id: str, thumbnail_family: str |
                          package_id, style_id, "object"),
             background=_pick(guide.meme_backgrounds, package_id, "background"))
         prompts.append(ArtPrompt(
-            variant_key=variant_key, style_id=style_id, text=text,
-            prompt=f"{scene} {style['typography'].format(text=text)} {rules}"))
+            variant_key=variant_key, style_id=style_id, text=text, prompt=scene,
+            text_zone=style["text_zone"]))
     return prompts

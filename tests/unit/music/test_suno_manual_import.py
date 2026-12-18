@@ -341,7 +341,10 @@ def test_pipeline_runs_every_plan_then_holds_for_the_owners_files() -> None:
 
 def test_styles_text_is_short_and_opens_with_the_genre() -> None:
     """Owner 2026-12-14, after reading Suno's guides: the genre first, then how the song
-    sounds; what it looks like or how it unfolds, and mixing words, are left out."""
+    sounds; what it looks like or how it unfolds, and mixing words, are left out. Outside
+    review 2026-12-18 (Suno v6): genre, mood, BPM, key, instruments (drums, bass, colour,
+    the soft lead last), groove, production and texture, "instrumental" last; no purpose
+    words, no melody or energy described as restraint, no "no vocals"."""
     from music_factory.domain.models import GenerationRequest
     from music_factory.providers.suno_manual import suno_styles
 
@@ -359,13 +362,41 @@ def test_styles_text_is_short_and_opens_with_the_genre() -> None:
         track_spec_id="trk", experiment_id="exp", prompt=prompt, vocal_mode="instrumental"))
 
     assert styles == (
-        "lofi, for study focus music, calm, nostalgic, reflective mood, tape saturated "
-        "production, vinyl crackle, sidechain kick, soft dusty rhodes in the background, "
-        "restrained pulse with brief fills, answering melody in a contrasting register, "
-        "low energy, 75 BPM, key of F major, instrumental, no vocals, space between "
-        "phrases, short phrases with rests and light accents")
-    for left_out in ("hook", "structure", "harmony", "arrangement"):
+        "lofi, calm, nostalgic, reflective, 75 BPM, F major, sidechain kick, vinyl crackle, "
+        "soft dusty rhodes, restrained pulse with brief fills, tape saturated production, "
+        "space between phrases, short phrases with rests and light accents, instrumental")
+    for left_out in ("hook", "structure", "harmony", "arrangement", "no vocals", "for ",
+                     "energy", "answering melody"):
         assert left_out not in styles
+
+
+@pytest.mark.parametrize(("subgenre", "tag"), [
+    ("future_garage_focus", "deep future garage"),
+    ("minimal_pulse", "minimal dub electronica"),
+    ("restrained_retro_future", "downtempo analog electronica"),
+    ("organic_electronic", "organic downtempo electronica"),
+    ("new_style", "new style electronica"),
+])
+def test_a_focus_sub_style_opens_with_its_own_genre_and_drumless_songs_exclude_drums(
+        subgenre: str, tag: str) -> None:
+    """Outside review 2026-12-18: an authentic genre opens the text, never "focus
+    music"; a song without drums says so in Exclude, never "no drums" in Styles."""
+    from music_factory.domain.models import GenerationRequest
+    from music_factory.providers.suno_manual import suno_exclude, suno_styles
+
+    sub = subgenre.removesuffix("_focus").replace("_", " ")
+    prompt = (f"mood: focused. texture: faint rain air. foreground lead: felt_piano. "
+              f"instrument palette: warm_sub_bass, airy_synth_pad. groove: no drums, "
+              f"free-time interlude. harmonic key: F_minor. 88 BPM. {sub} focus electronic. "
+              f"for study_focus, focus. instrumental, no vocals. mix balance: background "
+              f"listening, nothing that grabs attention.")
+    request = GenerationRequest(track_spec_id="trk", experiment_id="exp", prompt=prompt,
+                                vocal_mode="instrumental",
+                                negative_prompt="catchy hook, punchy kick, sudden loud accents")
+    styles = suno_styles(request)
+    assert styles == (f"{tag}, focused, 88 BPM, F minor, warm sub bass, airy synth pad, "
+                      "soft felt piano, free-time, faint rain air, instrumental")
+    assert suno_exclude(request) == "vocals, singing, choir, drums, percussion, catchy hook"
 
 
 def test_a_value_that_already_names_its_kind_is_not_doubled() -> None:
@@ -376,14 +407,16 @@ def test_a_value_that_already_names_its_kind_is_not_doubled() -> None:
         track_spec_id="trk", experiment_id="exp", vocal_mode="instrumental",
         prompt="instrument palette: airy_synth_lead, glass_pad. foreground lead: "
                "airy_synth_lead. hook character: atmospheric_hook. energy: low"))
-    assert styles == "glass pad, soft airy synth lead in the background, low energy"
+    assert styles == "glass pad, soft airy synth lead, instrumental"
     bare = suno_styles(GenerationRequest(
         track_spec_id="trk", experiment_id="exp", vocal_mode="instrumental",
         prompt="foreground lead: lead. hook character: hook"))
-    assert bare == "soft lead in the background"
+    assert bare == "soft lead, instrumental"
 
 
-def test_the_mix_balance_keeps_only_its_plain_sound_words() -> None:
+def test_the_mix_balance_is_left_out() -> None:
+    """Outside review 2026-12-18: "background listening" and "nothing that grabs
+    attention" made featureless pads; the groove words carry the restraint instead."""
     from music_factory.domain.models import GenerationRequest
     from music_factory.providers.suno_manual import suno_styles
 
@@ -391,7 +424,7 @@ def test_the_mix_balance_keeps_only_its_plain_sound_words() -> None:
         track_spec_id="trk", experiment_id="exp", vocal_mode="instrumental",
         prompt="energy: low. mix balance: soft muted kick, warm round bass low in the mix, "
                "dynamic master with headroom, nothing that grabs attention."))
-    assert styles == "low energy, soft muted kick, nothing that grabs attention"
+    assert styles == "instrumental"
 
 
 def test_the_exclude_text_is_short_and_never_fights_the_styles() -> None:
@@ -405,12 +438,11 @@ def test_the_exclude_text_is_short_and_never_fights_the_styles() -> None:
     exclude = suno_exclude(GenerationRequest(
         track_spec_id="trk", experiment_id="exp", vocal_mode="instrumental",
         prompt="energy: low", negative_prompt=negative))
-    assert exclude == ("vocals, catchy hook, prominent lead melody, punchy kick, "
-                       "booming or distorted bass, sudden loud accents")
+    assert exclude == "vocals, singing, choir, catchy hook, prominent lead melody, punchy kick"
     assert len(exclude.split(", ")) <= EXCLUDE_MAX
     assert suno_exclude(GenerationRequest(
         track_spec_id="trk", experiment_id="exp", vocal_mode="instrumental",
-        prompt="energy: low", negative_prompt="low quality")) == "vocals"
+        prompt="energy: low", negative_prompt="low quality")) == "vocals, singing, choir"
 
 
 def test_a_run_picks_suno_or_flow_music_per_plan_on_a_manual_deployment(

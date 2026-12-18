@@ -147,34 +147,50 @@ def load_suno_manual_settings(
         (INBOX_VAR, PLAN_TIER_VAR, ACCOUNT_REF_VAR, MODEL_VERSION_VAR), env, dotenv_path)
 
 
-_STYLE_ORDER: Final = (
-    # prompt label -> how the value reads in Suno's Styles box ({} is the value), in the
-    # order the Styles text names them after the genre
-    ("mood", "{} mood"),
-    ("texture", "{}"),
-    ("production approach", "{} production"),
-    ("instrument palette", "{}"),
-    ("foreground lead", "soft {} in the background"),
-    ("groove", "{}"),
-    ("melodic character", "{}"),
-    ("energy", "{} energy"),
-    ("vocal character", "{} vocals"),
-    ("lyric density", "{} lyric density"),
-)
-_STYLE_LABELS: Final = frozenset(label for label, _ in _STYLE_ORDER)
+_GENRE_TAGS: Final = {
+    # a focus sub-style -> the genre words Suno opens with (outside review 2026-12-18:
+    # authentic genre and production words, never "focus music", which brings muzak)
+    "future garage": "deep future garage",
+    "minimal pulse": "minimal dub electronica",
+    "restrained retro future": "downtempo analog electronica",
+    "soft cyber electronica": "soft glitch electronica",
+    "ambient breakbeat": "ambient breakbeat",
+    "downtempo synth": "downtempo synth electronica",
+    "deep work chillstep": "deep chillstep",
+    "organic electronic": "organic downtempo electronica",
+    "piano synth concentration": "ambient piano electronica",
+}
+_FOCUS_GENRE: Final = "focus electronic"
+_DRUM_PARTS: Final = re.compile(
+    r"drum|kick|snare|hat|perc|shaker|clap|rimshot|808|\bbeats?\b|\bbreaks?\b|clicks|\bkit\b",
+    re.IGNORECASE)
+_DRUMLESS: Final = "no drums"
+"""How P3 names a song without drums (``rhythmic_feel``: "no drums, free-time interlude")."""
+_STYLE_LABELS: Final = frozenset({"mood", "texture", "production approach",
+                                  "instrument palette", "foreground lead", "groove",
+                                  "vocal character", "lyric density"})
 _LEFT_OUT: Final = frozenset({"energy shape", "scene", "harmonic motion",
                               "arrangement progression", "hook character",
-                              "section structure"})
-"""Prompt labels the Styles text leaves out: they say what the song looks like or how it
-unfolds, not how it sounds, and Suno follows a short text better than a long one."""
+                              "section structure", "melodic character", "energy",
+                              "mix balance"})
+"""Prompt labels the Styles text leaves out: what the song looks like or how it unfolds,
+the melody and energy described as restraint, and the mix balance ("background listening",
+"nothing that grabs attention"): Suno v6 reads every word as something to add, so words
+for absence make featureless pads (outside review 2026-12-18)."""
 _MIX_WORDS: Final = re.compile(r"\b(?:mix|master\w*|headroom|peaks?|compress\w*|limit\w*|"
                                r"clipping|sits?|full scale)\b", re.IGNORECASE)
 """Mixing and mastering words: Suno does not follow them, so they are left out."""
+VOCAL_EXCLUDES: Final = ("vocals", "singing", "choir")
+"""What an instrumental's Exclude text always starts with (Suno v6: the Styles box says
+only "instrumental"; asking it for "no vocals" there adds vocals)."""
+DRUM_EXCLUDES: Final = ("drums", "percussion")
+"""What a song without drums adds to its Exclude text (never "no drums" in Styles)."""
 _EXCLUDE_LEFT_OUT: Final = frozenset({
     "low quality", "distorted audio", "noise", "harsh frequencies", "sudden cutoffs",
-    "out of tune", "singing", "choir", "rap", "lyrics", "voice"})
+    "out of tune", "rap", "lyrics", "voice"})
 """Exclude items left out: generic ones Suno gains nothing from, "noise" (it fights the
-hiss and hum textures the Styles text asks for) and the vocal words after "vocals"."""
+hiss and hum textures the Styles text asks for) and vocal words beyond
+:data:`VOCAL_EXCLUDES`."""
 EXCLUDE_MAX: Final = 6
 """Items an Exclude text keeps: Suno weighs a few exclusions, not a long list."""
 
@@ -196,21 +212,39 @@ def _plain_instruction(sentence: str) -> str | None:
     return None
 
 
-def suno_styles(request: GenerationRequest) -> str:
-    """P4's prompt as a short text for Suno's Styles box (owner 2026-12-14).
+def _genre_tag(genre: str) -> str:
+    """P3's genre words as Suno's opening genre tag: a focus sub-style's own genre
+    (:data:`_GENRE_TAGS`, else its words + "electronica"); another genre unchanged."""
+    if genre == _FOCUS_GENRE:
+        return "downtempo electronica"
+    if genre.endswith(f" {_FOCUS_GENRE}"):
+        sub = genre.removesuffix(f" {_FOCUS_GENRE}")
+        return _GENRE_TAGS.get(sub, f"{sub} electronica")
+    return genre
 
-    Suno weighs the first words most and follows a short text better than a long one, so
-    the genre (and the purpose, unless the genre already says focus) opens; then the mood,
-    texture, production, instruments, the lead named after them as soft and in the
-    background, groove, melodic character and energy; then tempo, key and "instrumental,
-    no vocals"; then the plain-sound parts of the mix balance and a variant's instruction
-    as plain style phrases. What a song looks like or how it unfolds (scene, energy shape,
-    harmony, arrangement, hook, structure) and mixing words are left out. ``snake_case``
-    values become words.
-    """
+
+def _instruments(palette: str, lead: str | None) -> list[str]:
+    """The drums, then the bass, then pads and colour, then the lead (soft) last: Suno
+    weighs earlier words more, so the groove and bed lead and the melody stays tucked in."""
+    items = [item for item in palette.split(", ") if item and item != lead]
+    drums = [item for item in items if _DRUM_PARTS.search(item)]
+    bass = [item for item in items if item not in drums and "bass" in item]
+    rest = [item for item in items if item not in drums and item not in bass]
+    soft = None if not lead else lead if lead.startswith(("soft ", "muted ")) else f"soft {lead}"
+    return [*drums, *bass, *rest, *([soft] if soft else [])]
+
+
+def suno_styles(request: GenerationRequest) -> str:
+    """P4's prompt as Suno v6 Styles text (outside review 2026-12-18): positive sound
+    tags only, in the order genre tag, mood, BPM, key, instruments (drums, bass, pads and
+    colour, the soft lead last), groove, production and texture, then "instrumental" as
+    the last tag. Nothing names an absence ("no vocals", "no drums", "background
+    listening"): Suno adds what the Styles box names, so exclusions go to
+    :func:`suno_exclude`. A song without drums says "free-time" for its groove. Purpose
+    words ("focus music") are left out: they pull Suno to generic muzak. ``snake_case``
+    values become words."""
     values: dict[str, str] = {}
-    genre = purpose = bpm = key = vocals = None
-    mix: list[str] = []
+    genre = bpm = key = vocals = None
     extra: list[str] = []
     for sentence in (s.strip().rstrip(".").strip() for s in request.prompt.split(". ")):
         if not sentence:
@@ -224,50 +258,63 @@ def suno_styles(request: GenerationRequest) -> str:
         elif sep and label in _STYLE_LABELS:
             values[label] = words
         elif sep and label == "harmonic key":
-            key = f"key of {words}"
-        elif sep and label == "mix balance":
-            mix = words.split(", ")
+            key = words
         elif sep and label in _LEFT_OUT:
             continue
         elif sentence.endswith(" BPM"):
             bpm = sentence
         elif sentence.lower().endswith(" track") and " " not in sentence[:-6]:
-            genre = sentence[:-6].lower()  # "LOFI track" -> "lofi"
+            genre = sentence[:-6].replace("_", " ").lower()  # "LOFI track" -> "lofi"
         elif sentence.startswith("for "):
-            purpose = sentence.replace("_", " ") + " music"
+            continue  # the purpose: Suno makes muzak of "focus music"
         elif sentence == "instrumental, no vocals" or (not sep and sentence.endswith(" vocal")):
             vocals = sentence
         elif not sep and genre is None:
             genre = sentence.replace("_", " ")  # P3 v9 names the genre in words
         else:
             extra.append(sentence.replace("_", " "))
-    lead = values.get("foreground lead")
-    if lead and "instrument palette" in values:  # the lead is named once, as the lead
-        others = [item for item in values["instrument palette"].split(", ") if item != lead]
-        values["instrument palette"] = ", ".join(others)
-    if genre and purpose and "focus" in genre.lower():
-        purpose = None  # the genre already says what the music is for
-    if lead and lead.startswith("soft "):
-        values["foreground lead"] = lead.removeprefix("soft ")  # not "soft soft ..."
-    body = [template.format(values[label]) for label, template in _STYLE_ORDER
-            if values.get(label)]
-    phrases = [genre, purpose, *body, bpm, key, vocals, *mix, *extra]
+    instrumental = request.vocal_mode == "instrumental"
+    groove = values.get("groove")
+    if groove and groove.lower().startswith(_DRUMLESS):
+        groove = "free-time"
+    production = values.get("production approach")
+    phrases = [
+        _genre_tag(genre) if genre else None, values.get("mood"), bpm, key,
+        *_instruments(values.get("instrument palette", ""), values.get("foreground lead")),
+        groove, f"{production} production" if production else None, values.get("texture"),
+        *extra,
+        *([] if instrumental else [vocals,
+                                   *([f"{values['vocal character']} vocals"]
+                                     if values.get("vocal character") else []),
+                                   *([f"{values['lyric density']} lyric density"]
+                                     if values.get("lyric density") else [])]),
+    ]
     parts = [part for phrase in phrases if phrase for part in phrase.split(", ")
-             if not _MIX_WORDS.search(part)]  # "low in the mix" inside a phrase too
+             if not _MIX_WORDS.search(part)]
+    if instrumental:
+        parts = [part for part in parts if part.lower() != "instrumental"] + ["instrumental"]
     return ", ".join(dict.fromkeys(parts))
 
 
+def is_drumless(request: GenerationRequest) -> bool:
+    """Whether P3 made the song without drums (its groove says "no drums")."""
+    return re.search(rf"\bgroove: {_DRUMLESS}\b", request.prompt, re.IGNORECASE) is not None
+
+
 def suno_exclude(request: GenerationRequest) -> str:
-    """P4's negative prompt as a short text for Suno's Exclude box (owner 2026-12-14):
-    "vocals" first (always, for an instrumental), without generic items, mixing words or
-    anything that fights the Styles text, at most :data:`EXCLUDE_MAX` items."""
-    items = [item.strip() for item in request.negative_prompt.split(",") if item.strip()]
+    """P4's negative prompt as Suno v6 Exclude text (outside review 2026-12-18): an
+    instrumental starts with :data:`VOCAL_EXCLUDES`, a song without drums adds
+    :data:`DRUM_EXCLUDES`, then the negative prompt's items without generic ones, mixing
+    words or anything that fights the Styles text, at most :data:`EXCLUDE_MAX` items."""
+    head: list[str] = []
     if request.vocal_mode == "instrumental":
-        items.insert(0, "vocals")
+        head += VOCAL_EXCLUDES
+        if is_drumless(request):
+            head += DRUM_EXCLUDES
+    items = [item.strip() for item in request.negative_prompt.split(",") if item.strip()]
     kept = [item for item in items
             if item.lower() not in _EXCLUDE_LEFT_OUT and not _MIX_WORDS.search(item)]
-    kept = sorted(dict.fromkeys(kept), key=lambda item: item.lower() != "vocals")
-    return ", ".join(kept[:EXCLUDE_MAX])
+    return ", ".join(list(dict.fromkeys([*head, *kept]))[:EXCLUDE_MAX])
 
 
 # -- reading a saved WAV -------------------------------------------------------------
@@ -635,9 +682,9 @@ class SunoManualAdapter:
         model = self._settings.model_version or f"(not declared: set {self.model_version_var})"
         return [
             f"PLM songs to make on suno.com for track {track_spec_id}",
-            f"Suno Advanced mode, model {model}. Paste the Styles text into Styles and",
-            "the Exclude styles into Exclude. Pick the better of Suno's two clips,",
-            "download it as WAV and save it in this folder under the name given.",
+            f"Suno Advanced mode, model {model}. Leave Lyrics empty. Paste the Styles text",
+            "into Styles and the Exclude styles into Exclude. Pick the better of Suno's two",
+            "clips, download it as WAV and save it in this folder under the name given.",
         ]
 
     def _prompt_lines(self, request: GenerationRequest) -> list[str]:

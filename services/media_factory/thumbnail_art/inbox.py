@@ -29,6 +29,7 @@ from typing import Any, Final
 from PIL import Image, ImageStat, UnidentifiedImageError
 
 from .guide import ArtPrompt
+from .overlay import add_text
 
 __all__ = ["INBOX_VAR", "JOB_FILE", "MAX_BYTES", "ArtCheck", "art_inbox", "check_image",
            "find_art", "read_job", "write_job"]
@@ -86,9 +87,10 @@ def write_job(inbox: Path, *, package_id: str, title: str, guide_version: str,
              f"Package `{package_id}`, style guide {guide_version}.", "",
              "Paste each prompt into Nano Banana Pro (16:9). Save the image you like into "
              "this folder under the name shown (PNG, JPEG or WebP, at least 1280 px wide), "
-             "then run `plm media thumbnail-import " + package_id + "`. Image A is also "
-             "the video's picture, held still for the whole video, so save it at full "
-             "size (1920 px wide or more).", ""]
+             "then run `plm media thumbnail-import " + package_id + "`. The images have "
+             "no text: the import adds each picture's phrase to its thumbnail. Image A is "
+             "also the video's picture (without the phrase), held still for the whole "
+             "video, so save it at full size (1920 px wide or more).", ""]
     for p in prompts:
         lines += [f"## {_letter(p.variant_key)}.png: {p.style_id} (text: \"{p.text}\")", "",
                   "```", p.prompt, "```", ""]
@@ -139,9 +141,11 @@ class ArtCheck:
         """The owner's original width (the still video is rendered from the original)."""
 
 
-def check_image(raw: bytes) -> ArtCheck:
+def check_image(raw: bytes, *, phrase: str | None = None,
+                zone: str | None = None) -> ArtCheck:
     """Accept a 16:9 image at least 1280 px wide that is not a flat fill; resize it to
-    1280x720 and keep it under YouTube's 2 MB (PNG, else JPEG)."""
+    1280x720, draw ``phrase`` in ``zone`` when both are given (guide 2026-12-18: the image
+    itself has no text) and keep it under YouTube's 2 MB (PNG, else JPEG)."""
     try:
         opened = Image.open(io.BytesIO(raw))
         opened.load()
@@ -159,6 +163,8 @@ def check_image(raw: bytes) -> ArtCheck:
         return ArtCheck("the image is a flat fill, not artwork")
     if image.size != SIZE:
         image = image.resize(SIZE, Image.Resampling.LANCZOS)
+    if phrase and zone:
+        image = add_text(image, phrase, zone)
     out = io.BytesIO()
     image.save(out, format="PNG", optimize=True)
     if out.tell() <= MAX_BYTES:
