@@ -1128,6 +1128,10 @@ class Studio:
                       for letter in _LETTERS}
             for letter, data in picked.items():
                 self.save_art(package_id, letter, data)
+            # The video is made again from picture A, as the button says: an earlier
+            # import's pick (B or C) would otherwise stay the video's picture and first
+            # thumbnail (owner 2026-12-20: "it's still showing the old thumbnail").
+            _write_atomic(self._art_folder(package_id) / "pick.txt", b"A")
             try:
                 seconds = float(self.package(package_id).get("video_duration_seconds") or 0)
             except Exception:  # noqa: BLE001 - the estimate is only shown, never relied on

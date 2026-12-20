@@ -688,6 +688,7 @@ def test_a_failed_remake_is_shown_and_can_be_imported_again_from_step_2(
     folder = tmp_path / "art" / PKG
     for letter in "ABC":
         (folder / f"{letter}.png").write_bytes(PNG)
+    (folder / "pick.txt").write_text("B")  # the first import made B the video picture
     studio.reopen = lambda pid: {"status": "awaiting_thumbnail_art"}
 
     def broken(pid: str, art_folder: Path) -> dict[str, Any]:
@@ -702,6 +703,8 @@ def test_a_failed_remake_is_shown_and_can_be_imported_again_from_step_2(
     asyncio.run(swap())
     assert studio.remakes()[PKG] == {**studio.remakes()[PKG], "state": "failed",
                                      "error": "art_a: 1024 px wide"}
+    # The remake is made from picture A, as the button says, not the old pick B.
+    assert (folder / "pick.txt").read_text() == "A"
     # The remake has an estimate (owner 2026-12-20): 1425.8 s of video x 0.25 + 60.
     assert studio.remakes()[PKG]["expected_seconds"] == 416
     # Step 2's Import works for a package reopened at the review (no art hold).
