@@ -582,7 +582,10 @@ function reviewStep(reviews) {
     }
     const history = noteList(r.notes, 'Your notes on this video');
     if (history) card.append(history);
+    // No approval of a video that is being made again (owner 2026-12-20).
+    const remaking = r.packages.some((p) => ((remakesNow || {})[p.media_package_id] || {}).state === 'running');
     card.append(h('div', { class: 'row-actions' },
+      remaking ? h('p', { class: 'notice' }, 'Approve comes back here when the new video is ready.') :
       actionButton('Approve and upload to YouTube', 'btn-ok big', () => authedSend(`/api/studio/approvals/${r.case_id}/approve`, 'POST',
         JSON.stringify({ video_checksums: Object.fromEntries(r.packages.filter((p) => !p.error).map((p) => [p.media_package_id, p.video_checksum])) }), 'application/json'),
         { confirm: 'Upload this video to YouTube now? This publishes it on your channel.', busy: 'Granting the upload and resuming the run...' }),
@@ -1179,7 +1182,9 @@ function projectPage(p) {
     h('p', { class: 'project-label' }, p.label),
     p.finished ? null : h('div', { class: 'row-actions' }, actionButton('Cancel this project', 'btn-danger', () => postJson(`/api/studio/projects/${p.number}/cancel`, { reason: '' }),
       { confirm: `Cancel project #${p.number}? It stops for good: nothing more is made or uploaded.`, busy: 'Cancelling...' })));
-  return h('div', {}, head, holdBox(p), workingBox(p), logBox(p),
+  // While the Studio renders the video, its box says so; the hold's "your turn" box waits.
+  const rendering = p.working && p.working.state === 'running';
+  return h('div', {}, head, rendering ? null : holdBox(p), workingBox(p), logBox(p),
     songsSection(p), picturesSection(p), videoSection(p), youtubeSection(p),
     noteList(p.notes, 'Your notes on this project'));
 }

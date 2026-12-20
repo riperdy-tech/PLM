@@ -265,6 +265,21 @@ def test_step_2_controls_show_when_a_reopened_package_has_nothing_running(
     assert studio.project(2)["art_waiting"] is False
 
 
+def test_a_running_render_is_not_the_owners_turn(tmp_path: Path) -> None:
+    """Owner 2026-12-20: after new pictures in Request changes the project still said
+    'your turn: review and approve' while the video was being made again."""
+    studio, _ = _project_studio(tmp_path, [APPROVAL_HOLD])
+    studio._remakes[PKG] = {"since": "t", "state": "running", "error": None}
+    page = studio.project(2)
+    listed = next(p for p in studio.projects() if p["number"] == 2)
+    for shown in (page, listed):
+        assert shown["label"] == "Working: making the video again with your new pictures"
+        assert shown["your_turn"] is False and shown["problem"] is False
+    studio._remakes[PKG] = {"since": "t", "state": "failed", "error": "1024 px"}
+    assert studio.project(2)["label"] == "Waiting for you: review and approve"
+    assert studio.project(2)["your_turn"] is True
+
+
 def test_studio_actions_read_holds_and_runs_off_the_event_loop(tmp_path: Path) -> None:
     """Review 2026-11-26 #20: the async actions did their DB / P6 reads on the event
     loop, so a slow source froze every poll and the video stream."""

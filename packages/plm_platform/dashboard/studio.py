@@ -1122,23 +1122,29 @@ class Studio:
         if (self._remakes.get(package_id) or {}).get("state") == "running":
             raise _refuse(409, "remake_running", f"{package_id} is already being made again")
 
-        def swap() -> dict[str, Any]:  # off the event loop (review 2026-11-26 #20)
+        def swap() -> tuple[dict[str, Any], float]:  # off the event loop (review 2026-11-26 #20)
             case = self._review_package(case_id, package_id)
             picked = {letter: self._library_path(package_id, choices[letter]).read_bytes()
                       for letter in _LETTERS}
             for letter, data in picked.items():
                 self.save_art(package_id, letter, data)
+            try:
+                seconds = float(self.package(package_id).get("video_duration_seconds") or 0)
+            except Exception:  # noqa: BLE001 - the estimate is only shown, never relied on
+                seconds = 0.0
             reopen(package_id)
             return self._add_note("swap_art", note or "pictures changed in the review",
                                   case_id=case_id, media_package_id=package_id,
                                   workflow_id=(case.get("pipeline") or {}).get("workflow_id"),
-                                  choices={k: choices[k] for k in _LETTERS})
+                                  choices={k: choices[k] for k in _LETTERS}), seconds
 
-        entry = await asyncio.to_thread(swap)
+        entry, seconds = await asyncio.to_thread(swap)
         # The render takes minutes: it runs on its own, so closing or refreshing the page
-        # cannot lose it, and the Studio shows it until it is done.
-        self._remakes[package_id] = {"since": self.clock.now().isoformat(),
-                                     "state": "running", "error": None}
+        # cannot lose it, and the Studio shows it, with an estimate, until it is done.
+        self._remakes[package_id] = {
+            "since": self.clock.now().isoformat(), "state": "running", "error": None,
+            "expected_seconds": round(seconds * RENDER_SECONDS_PER_VIDEO_SECOND) + 60
+            if seconds else 0}
         task = asyncio.create_task(self._remake(package_id))
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
@@ -1594,21 +1600,23 @@ class Studio:
             hold = holds.get(run["workflow_id"]) if run["state"] == "HELD" else None
             self._direct(run, hold)
             explained = None if hold is None else explain_hold(hold, owner_roles=roles)
-            yours = bool(explained and explained["your_turn"])
+            busy = self._busy(run.get("media_package_id"))
+            working = self._working_label(busy)
+            yours = bool(explained and explained["your_turn"]) and working is None
             listed.append({
                 "number": run["number"], "workflow_id": run["workflow_id"],
                 "title": run.get("title"), "style": run.get("style"),
                 "style_label": STYLE_LABELS.get(str(run.get("style")), run.get("style")),
                 "length": run.get("length"), "duration_seconds": run.get("duration_seconds"),
                 "state": run["state"],
-                "label": state_label(run["state"], None if hold is None
-                                     else hold.get("reason_code")),
+                "label": working or state_label(run["state"], None if hold is None
+                                                else hold.get("reason_code")),
                 "your_turn": yours,
-                "problem": run["state"] == "HELD" and not yours,
+                "problem": run["state"] == "HELD" and not yours and working is None,
                 "finished": run["state"] in FINISHED,
                 "started": _iso(run["created_at"]), "updated": _iso(run["updated_at"]),
                 "youtube": run.get("youtube"),
-                "working": self._busy(run.get("media_package_id")),
+                "working": busy,
             })
         return listed[::-1]
 
@@ -1628,6 +1636,17 @@ class Studio:
             return cached[1] if cached else {}
         self._stats_cache = (time.monotonic(), found)
         return found
+
+    @staticmethod
+    def _working_label(busy: Mapping[str, Any] | None) -> str | None:
+        """The project's label while the Studio renders its video: the run's own hold
+        (approval, pictures) still stands, but it is not the owner's turn until the
+        render ends (owner 2026-12-20: 'how do I know it is working?')."""
+        if not busy or busy.get("state") != "running":
+            return None
+        if busy.get("kind") == "remake":
+            return "Working: making the video again with your new pictures"
+        return f"Working: making the video from picture {busy.get('pick') or 'A'}"
 
     def _busy(self, package: Any) -> dict[str, Any] | None:
         """Work this dashboard runs for the package now (a picture import or remake)."""
@@ -1677,16 +1696,19 @@ class Studio:
                     and packages[0].get("status") == "awaiting_thumbnail_art"
                     and all((table.get(str(latest)) or {}).get("state") != "running"
                             for table in (self._imports, self._remakes)))
+        busy = self._busy(latest)
+        working = self._working_label(busy)
+        yours = bool(explained and explained["your_turn"]) and working is None
         return {
             "number": number, "workflow_id": run["workflow_id"], "title": run.get("title"),
             "style": run.get("style"),
             "style_label": STYLE_LABELS.get(str(run.get("style")), run.get("style")),
             "length": run.get("length"), "visual_world": run.get("visual_world"),
-            "state": run["state"], "label": state_label(run["state"], reason),
+            "state": run["state"], "label": working or state_label(run["state"], reason),
             "started": _iso(run["created_at"]), "updated": _iso(run["updated_at"]),
             "finished": run["state"] in FINISHED,
-            "your_turn": bool(explained and explained["your_turn"]),
-            "problem": run["state"] == "HELD" and not (explained and explained["your_turn"]),
+            "your_turn": yours,
+            "problem": run["state"] == "HELD" and not yours and working is None,
             "hold": explained,
             "qa_summary": qa_summary(self, hold),  # plan §2.6: never clears the hold
             "log": plain_log(self.store.transitions(run["workflow_id"])),
@@ -1700,7 +1722,7 @@ class Studio:
             "review": self.review(hold) if reason == APPROVAL_REASON and hold else None,
             "can_replace_songs": reason in (ART_REASON, APPROVAL_REASON) and bool(video),
             "youtube": run.get("youtube"),
-            "working": self._busy(latest),
+            "working": busy,
             "notes": [n for n in self.notes() if n.get("workflow_id") == run["workflow_id"]],
         }
 

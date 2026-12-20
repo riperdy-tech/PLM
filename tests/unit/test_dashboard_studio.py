@@ -702,6 +702,8 @@ def test_a_failed_remake_is_shown_and_can_be_imported_again_from_step_2(
     asyncio.run(swap())
     assert studio.remakes()[PKG] == {**studio.remakes()[PKG], "state": "failed",
                                      "error": "art_a: 1024 px wide"}
+    # The remake has an estimate (owner 2026-12-20): 1425.8 s of video x 0.25 + 60.
+    assert studio.remakes()[PKG]["expected_seconds"] == 416
     # Step 2's Import works for a package reopened at the review (no art hold).
     studio.import_art = lambda pid, art_folder: {"media_package_id": pid,
                                                  "status": "ready_for_publish"}
