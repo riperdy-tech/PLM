@@ -220,6 +220,10 @@ def test_titles_lead_with_function_and_genre_and_never_state_the_length() -> Non
         for owner_cut in ("Music:", "Visuals:", "Notice:", "Curated by", "Series:"):
             assert owner_cut not in meta["description"]
         assert lines[-2:] == ["", hashtags_for("mpkg_1")]
+        # No narrow activity in the visible text, hashtags or tags (CLAUDE.md).
+        for narrow in ("coding", "programming", "the code"):
+            assert narrow not in meta["description"].lower()
+            assert not any(narrow in t for t in meta["tags"])
         assert len(lines[-1].split()) == 3 and lines[-1].startswith("#focusmusic ")
     assert [c["title"] for c in res.chapters] == ["Amber Circuit", "Quiet Lattice",
                                                   "Linear Draft"]

@@ -226,7 +226,8 @@ def test_the_picture_import_runs_on_its_own_with_a_time_estimate(tmp_path: Path)
 
     started = asyncio.run(run())
     assert started["state"] == "running"
-    assert started["expected_seconds"] == round(1425.8 * 0.25) + 60
+    from plm_platform.dashboard.studio import RENDER_SECONDS_PER_VIDEO_SECOND
+    assert started["expected_seconds"] == round(1425.8 * RENDER_SECONDS_PER_VIDEO_SECOND) + 60
     assert studio._imports[PKG]["state"] == "done"
     assert [c[1] for c in actions.calls] == ["c-art"]
 

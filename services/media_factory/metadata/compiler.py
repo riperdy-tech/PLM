@@ -29,7 +29,7 @@ __all__ = ["SECOND_LINES", "TITLE_MAX_CHARS", "MetadataCompilationResult",
 TITLE_MAX_CHARS = 100
 """YouTube's title limit."""
 
-_HASHTAG_POOL = ("#studymusic", "#deepwork", "#codingmusic", "#concentrationmusic",
+_HASHTAG_POOL = ("#studymusic", "#deepwork", "#readingmusic", "#concentrationmusic",
                  "#workmusic", "#instrumentalmusic", "#productivitymusic")
 """The two hashtags after ``#focusmusic`` come from here, picked per video (at most three:
 YouTube shows the first three above the title)."""
@@ -38,7 +38,7 @@ SECOND_LINES = (
     ("No lyrics and no vocals, a soft steady pulse in the background: focus music for "
      "work, studying and late-night concentration."),
     ("Instrumental from start to finish, so nothing pulls your attention from the page or "
-     "the code."),
+     "the task."),
     ("No vocals anywhere: an even, unhurried backdrop for long stretches of reading, "
      "writing or study."),
     "Steady and wordless, mixed to sit under your thoughts rather than in front of them.",
@@ -47,7 +47,7 @@ SECOND_LINES = (
     ("Put it on, start the timer and let it carry a full session of focused work, with no "
      "lyrics to follow."),
     "Wordless background music for the hours when the task needs all of your attention.",
-    ("A calm, vocal-free soundtrack for studying, programming and getting the hard part "
+    ("A calm, vocal-free soundtrack for studying, working and getting the hard part "
      "done."),
 )
 """The description's second line, picked per video: one fixed sentence under every video
@@ -55,10 +55,11 @@ read as a template (YouTube's inauthentic-content policy, owner 2026-12-06). The
 director replaces lines 1 and 2 with Claude's own when it can."""
 
 _TAGS = ("focus music", "study music", "music for studying", "concentration music",
-         "deep work music", "coding music", "background music for work",
+         "deep work music", "music for reading", "background music for work",
          "instrumental music no lyrics")
 """Search phrases seen in YouTube's autocomplete (2026-11-03); tags carry little weight,
-so they repeat the title's words rather than add new claims."""
+so they repeat the title's words rather than add new claims. No narrow activity
+(coding, programming) in the visible text, hashtags or tags (CLAUDE.md, owner 2026-12-14)."""
 
 
 def _pick(seed: str, kind: str, options: tuple[str, ...], count: int) -> list[str]:

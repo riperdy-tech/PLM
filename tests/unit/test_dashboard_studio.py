@@ -676,7 +676,10 @@ def test_the_web_routes_reach_the_art_library_and_the_letter_upload(tmp_path: Pa
     added = client.put(f"/api/studio/art-library/{PKG}", content=PNG, headers=auth)
     assert added.status_code == 200, added.text
     path = added.json()["path"]
-    assert client.get(f"/api/studio/art-library/{PKG}/{path}").content == PNG
+    shown = client.get(f"/api/studio/art-library/{PKG}/{path}")
+    assert shown.content == PNG
+    # A new picture under the same address must not come from the browser's cache.
+    assert shown.headers["cache-control"] == "no-store"
     letter = client.put(f"/api/studio/thumbnails/{PKG}/B", content=PNG, headers=auth)
     assert letter.status_code == 200 and letter.json()["saved"] == "B.png"
     assert client.put(f"/api/studio/art-library/{PKG}", content=PNG).status_code == 401
@@ -705,8 +708,10 @@ def test_a_failed_remake_is_shown_and_can_be_imported_again_from_step_2(
                                      "error": "art_a: 1024 px wide"}
     # The remake is made from picture A, as the button says, not the old pick B.
     assert (folder / "pick.txt").read_text() == "A"
-    # The remake has an estimate (owner 2026-12-20): 1425.8 s of video x 0.25 + 60.
-    assert studio.remakes()[PKG]["expected_seconds"] == 416
+    # The remake has the import's estimate (owner 2026-12-20).
+    from plm_platform.dashboard.studio import RENDER_SECONDS_PER_VIDEO_SECOND
+    assert studio.remakes()[PKG]["expected_seconds"] == round(
+        1425.8 * RENDER_SECONDS_PER_VIDEO_SECOND) + 60
     # Step 2's Import works for a package reopened at the review (no art hold).
     studio.import_art = lambda pid, art_folder: {"media_package_id": pid,
                                                  "status": "ready_for_publish"}

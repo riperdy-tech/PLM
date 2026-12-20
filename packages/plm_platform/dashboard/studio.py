@@ -319,9 +319,10 @@ def minutes_length(length: str) -> int | None:
         return None
     value = int(found.group(1))
     return value if MINUTES_RANGE[0] <= value <= MINUTES_RANGE[1] else None
-RENDER_SECONDS_PER_VIDEO_SECOND: Final[float] = 0.25
-"""The still video's render time per second of video, measured 2026-11-09 at 1440p (a
-97-minute video took about 23 minutes on this host); the import's time estimate."""
+RENDER_SECONDS_PER_VIDEO_SECOND: Final[float] = 0.35
+"""The still video's render time per second of video at 1440p, the import's and the
+remake's time estimate: 0.24 on 2026-11-09 (97 minutes in about 23), 0.34 on 2026-12-20
+(57:39 in 19:35, plus the loudness check). The higher one, so the bar does not stall."""
 
 
 STYLE_LABELS: Final[dict[str, str]] = {

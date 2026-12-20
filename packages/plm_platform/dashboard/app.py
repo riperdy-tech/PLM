@@ -389,6 +389,10 @@ SONG_UPLOAD_LIMIT: Final[int] = 512 * 1024 * 1024
 """The largest song upload (WAV or M4A) the Studio reads."""
 IMAGE_UPLOAD_LIMIT: Final[int] = 50 * 1024 * 1024
 """The largest picture upload the Studio reads."""
+_NO_STORE: Final[dict[str, str]] = {"Cache-Control": "no-store"}
+"""For pictures served under a fixed address: after a new import or a remake the same
+address holds a new image, which the browser must not show from its cache (owner
+2026-12-20)."""
 PLAYLIST_UPLOAD_LIMIT: Final[int] = 4 * 1024 * 1024 * 1024
 """The largest playlist upload (every song of a project in one file), streamed to disk."""
 
@@ -528,7 +532,7 @@ def _studio_routes(app: FastAPI, studio: Studio, require_token: Any) -> None:
     @app.get("/api/studio/thumbnails/{package_id}/{letter}")
     def studio_art(package_id: str, letter: str) -> Response:
         data, kind = guarded(lambda: studio.art_file(package_id, letter))
-        return Response(content=data, media_type=kind)
+        return Response(content=data, media_type=kind, headers=_NO_STORE)
 
     @app.put("/api/studio/thumbnails/{package_id}/{letter}",
              dependencies=[Depends(require_token)])
@@ -558,7 +562,7 @@ def _studio_routes(app: FastAPI, studio: Studio, require_token: Any) -> None:
     async def studio_thumbnail(package_id: str, variant: str) -> Response:
         data = await asyncio.to_thread(guarded, lambda: studio.thumbnail(package_id, variant))
         return Response(content=data, media_type="image/png" if data[1:4] == b"PNG"
-                        else "image/jpeg")
+                        else "image/jpeg", headers=_NO_STORE)
 
     @app.post("/api/studio/approvals/{case_id}/approve", dependencies=[Depends(require_token)])
     async def studio_approve(case_id: str,
@@ -586,7 +590,7 @@ def _studio_routes(app: FastAPI, studio: Studio, require_token: Any) -> None:
     @app.get("/api/studio/art-library/{package_id}/{rel:path}")
     def studio_library_file(package_id: str, rel: str) -> Response:
         data, kind = guarded(lambda: studio.library_file(package_id, rel))
-        return Response(content=data, media_type=kind)
+        return Response(content=data, media_type=kind, headers=_NO_STORE)
 
     @app.put("/api/studio/art-library/{package_id}", dependencies=[Depends(require_token)])
     async def studio_library_upload(package_id: str, request: Request) -> dict[str, Any]:
