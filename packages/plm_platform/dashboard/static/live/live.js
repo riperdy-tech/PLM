@@ -1266,8 +1266,32 @@ async function refreshStudio(force = false) {
   pill.textContent = 'DATA SOURCE: LIVE';  // reachable again, even when nothing changed
   pill.className = 'pill pill-live';
   if (!force && JSON.stringify(data) === studioShown) return;
-  if (force || (studioBusy === 0 && studioUntouched())) { drawStudio(data); return; }
+  // A change of what the project is doing (a remake started or ended, a new step, a new
+  // video) is drawn even while a panel is open: an open Request changes panel hid a
+  // running remake behind a small "New update" button (owner 2026-12-20). Unsaved typing
+  // still holds the redraw.
+  const moved = studioShown && stateKey(data) !== stateKey(JSON.parse(studioShown));
+  if (force || (studioBusy === 0 && (studioUntouched() || (moved && !studioTyped())))) {
+    drawStudio(data); return;
+  }
   studioPending = data;
+}
+
+function stateKey(data) {
+  const p = data && data.page;
+  if (!p) return '';
+  const videos = ((p.review && p.review.packages) || []).map((x) => [x.status, x.video_checksum]);
+  return JSON.stringify([p.label, p.your_turn, p.working && p.working.state, videos]);
+}
+
+// Typed text or a chosen file the owner has not saved yet (not an open panel or a click).
+function studioTyped() {
+  const root = document.getElementById('view-root');
+  for (const el of root.querySelectorAll('textarea, input[type="text"], input[type="file"]')) {
+    if (el.dataset.keep) continue;
+    if (el.type === 'file' ? (el.files && el.files.length) : el.value !== el.defaultValue) return true;
+  }
+  return false;
 }
 
 function updatedLine() {
