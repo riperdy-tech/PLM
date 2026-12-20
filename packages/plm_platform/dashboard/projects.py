@@ -19,7 +19,7 @@ from __future__ import annotations
 import json
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, Final
 
 __all__ = [
@@ -247,6 +247,38 @@ def _iso(value: Any) -> str:
     if isinstance(value, datetime):
         return value.isoformat()
     return "" if value is None else str(value)
+
+
+_NOTE_LINES: Final[dict[str, tuple[str, str]]] = {
+    "swap_art": ("you", "You changed the pictures; making the video again from picture A"),
+    "remake_done": ("done", "Video made again with your new pictures"),
+    "remake_failed": ("problem", "Making the video again failed"),
+    "edit_text": ("you", "You edited the title, description or tags"),
+    "choose_thumbnail": ("you", "You chose the first thumbnail"),
+    "new_art": ("you", "You asked for new pictures"),
+}
+
+
+def with_studio_notes(log: Sequence[Mapping[str, Any]],
+                      notes: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """The run's log with the Studio's own work in it (picture changes, remakes, text
+    edits), which never pass through the workflow: oldest first, like :func:`plain_log`
+    (owner 2026-12-20: a remake left no line in the log)."""
+    lines = [dict(line) for line in log]
+    for note in notes:
+        kind, text = _NOTE_LINES.get(str(note.get("kind")), ("you", str(note.get("note"))))
+        said = str(note.get("note") or "")
+        lines.append({"at": str(note.get("at") or ""), "kind": kind, "text": text,
+                      **({"detail": said} if said and said != text else {})})
+
+    def when(line: Mapping[str, Any]) -> datetime:
+        try:
+            at = datetime.fromisoformat(str(line.get("at")))
+        except ValueError:
+            return datetime.min.replace(tzinfo=UTC)
+        return at if at.tzinfo else at.replace(tzinfo=UTC)
+
+    return sorted(lines, key=when)
 
 
 # -- the database --------------------------------------------------------------------------

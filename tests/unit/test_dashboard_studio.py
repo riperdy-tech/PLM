@@ -706,6 +706,9 @@ def test_a_failed_remake_is_shown_and_can_be_imported_again_from_step_2(
     asyncio.run(swap())
     assert studio.remakes()[PKG] == {**studio.remakes()[PKG], "state": "failed",
                                      "error": "art_a: 1024 px wide"}
+    # The failure is in the notes, so the project's log shows it.
+    assert studio.notes()[-1]["kind"] == "remake_failed"
+    assert studio.notes()[-1]["note"] == "art_a: 1024 px wide"
     # The remake is made from picture A, as the button says, not the old pick B.
     assert (folder / "pick.txt").read_text() == "A"
     # The remake has the import's estimate (owner 2026-12-20).

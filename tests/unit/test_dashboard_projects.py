@@ -281,6 +281,27 @@ def test_a_running_render_is_not_the_owners_turn(tmp_path: Path) -> None:
     assert studio.project(2)["your_turn"] is True
 
 
+def test_the_log_shows_the_studios_own_work_in_time_order() -> None:
+    """Owner 2026-12-20: a picture change and the remake it started left no line in the
+    status log, which only showed the workflow's own steps."""
+    from plm_platform.dashboard.projects import with_studio_notes
+
+    log = [{"at": "2026-12-20T08:58:15+00:00", "kind": "wait",
+            "text": "Waiting for you: review and approval"}]
+    notes = [{"at": "2026-12-20T09:25:24+00:00", "kind": "remake_done", "note": ""},
+             {"at": "2026-12-20T09:04:43+00:00", "kind": "swap_art",
+              "note": "pictures changed in the review"},
+             {"at": "2026-12-20T09:30:00+00:00", "kind": "remake_failed",
+              "note": "art_a: 1024 px wide"}]
+    lines = with_studio_notes(log, notes)
+    assert [line["text"] for line in lines] == [
+        "Waiting for you: review and approval",
+        "You changed the pictures; making the video again from picture A",
+        "Video made again with your new pictures",
+        "Making the video again failed"]
+    assert lines[3]["kind"] == "problem" and lines[3]["detail"] == "art_a: 1024 px wide"
+
+
 def test_studio_actions_read_holds_and_runs_off_the_event_loop(tmp_path: Path) -> None:
     """Review 2026-11-26 #20: the async actions did their DB / P6 reads on the event
     loop, so a slow source froze every poll and the video stream."""

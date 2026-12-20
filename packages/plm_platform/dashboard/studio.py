@@ -72,7 +72,14 @@ from .director import (
 )
 from .director_packaging import art_context, review_choices
 from .director_qa import qa_summary
-from .projects import FINISHED, explain_hold, number_runs, plain_log, state_label
+from .projects import (
+    FINISHED,
+    explain_hold,
+    number_runs,
+    plain_log,
+    state_label,
+    with_studio_notes,
+)
 
 __all__ = ["APPROVAL_GRANT_HOURS", "OWNER", "Studio", "StudioPaths", "build_studio"]
 
@@ -1150,19 +1157,22 @@ class Studio:
             "since": self.clock.now().isoformat(), "state": "running", "error": None,
             "expected_seconds": round(seconds * RENDER_SECONDS_PER_VIDEO_SECOND) + 60
             if seconds else 0}
-        task = asyncio.create_task(self._remake(package_id))
+        task = asyncio.create_task(self._remake(package_id, entry.get("workflow_id")))
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
         return {"remaking": package_id, "note": entry}
 
-    async def _remake(self, package_id: str) -> None:
+    async def _remake(self, package_id: str, workflow_id: str | None = None) -> None:
+        about = {"media_package_id": package_id, "workflow_id": workflow_id}
         try:
             await asyncio.to_thread(self.import_art, package_id, self._art_folder(package_id))
         except Exception as exc:  # noqa: BLE001 - shown in the Studio, never swallowed
             message = exc.error.message if isinstance(exc, ActionRefused) else str(exc)
             self._remakes[package_id].update(state="failed", error=message)
+            await asyncio.to_thread(self._add_note, "remake_failed", message, **about)
         else:
             self._remakes[package_id].update(state="done")
+            await asyncio.to_thread(self._add_note, "remake_done", "", **about)
 
     def remakes(self) -> dict[str, dict[str, Any]]:
         return {k: dict(v) for k, v in self._remakes.items() if v["state"] != "done"}
@@ -1716,7 +1726,9 @@ class Studio:
             "problem": run["state"] == "HELD" and not yours and working is None,
             "hold": explained,
             "qa_summary": qa_summary(self, hold),  # plan §2.6: never clears the hold
-            "log": plain_log(self.store.transitions(run["workflow_id"])),
+            "log": with_studio_notes(
+                plain_log(self.store.transitions(run["workflow_id"])),
+                [n for n in self.notes() if n.get("workflow_id") == run["workflow_id"]]),
             "songs": {"sheets": sheets, "waiting": reason == SONGS_REASON,
                       "director": None if self.director is None else {
                           "enabled": self.director.enabled,
