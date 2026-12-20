@@ -33,10 +33,12 @@ class ExperimentsSettings:
 
 MANUAL_SUPPLY_VAR = "PLM_EXPERIMENTS_MANUAL_SUPPLY"
 
-MANUAL_TRACK_SECONDS = (90, 300)
+MANUAL_TRACK_SECONDS = (60, 600)
 """Per-song range P5 enforces under manual supply. Suno sets each song's length and the
 import is unedited, so the genome's narrow range would reject usable songs; P6 still
-fits the playlist to its declared range by choosing tracks (owner, 2026-10-31)."""
+fits the playlist to its declared range by choosing tracks (owner, 2026-10-31). Widened
+from 1:30-5:00 to 1:00-10:00 (owner, 2026-12-20): a real 1:28 song and an 8:01 song
+were refused although the video's total length was fine."""
 
 
 def load_experiments_settings(
