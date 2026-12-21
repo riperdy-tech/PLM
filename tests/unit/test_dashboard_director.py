@@ -129,6 +129,9 @@ def test_a_template_phrase_with_dark_in_it_may_be_kept_word_for_word() -> None:
                   "instrumental")]
     kept = "deep future garage, focused, foggy pad, dark spacious production, instrumental"
     assert styles_problem(kept, FACTS, templates=templates) is None
+    longer = ("deep future garage, focused, foggy pad, dark spacious production with a "
+              "warm amber glow, instrumental")
+    assert styles_problem(longer, FACTS, templates=templates) is None
     for added in ("deep future garage, dark moody pads, instrumental",
                   "deep future garage, dark spacious mix, instrumental"):
         assert "dark" in str(styles_problem(added, FACTS, templates=templates))
