@@ -980,11 +980,20 @@ SONGS_SCHEMA: Final[dict[str, Any]] = {
     "required": ["songs", "review"]}
 
 
+def _without_chops(text: str) -> str:
+    """The template as Claude sees it: a spec from before P3's v12 still has "pitched
+    synth chops", and Claude kept them as told (2026-12-21, 3 of project #24's songs)."""
+    return _CHOPS_PHRASE.sub("filtered synth stabs", text)
+
+
+_CHOPS_PHRASE: Final = re.compile(r"\b(?:pitched\s+)?(?:synth\s+)?chops\b", re.IGNORECASE)
+
+
 def songs_prompt(brief: Brief) -> str:
     songs = [{"stem": s.stem, "box": s.field,
               "fixed": {"bpm": s.facts.bpm, "key": s.facts.key, "moods": list(s.facts.moods),
                         "length_seconds": s.facts.seconds, "instrumental": s.facts.instrumental},
-              "template_text": s.text,
+              "template_text": _without_chops(s.text),
               **({"template_exclude": s.exclude} if s.exclude else {})} for s in brief.songs]
     return (
         "Write the text for every song of this video.\n\n"
@@ -1551,7 +1560,7 @@ class Director:
             if not isinstance(answered, list):
                 raise DirectorUnavailable("invalid_answer", "no list of songs")
             by_stem = {str(a.get("stem")): a for a in answered if isinstance(a, dict)}
-            templates = [song.text for song in brief.songs]
+            templates = [_without_chops(song.text) for song in brief.songs]
             seasonal = seasonal_sounds(str(brief.context.get("theme") or ""))
             written: dict[str, list[str]] = {}
             refused: dict[str, str] = {}

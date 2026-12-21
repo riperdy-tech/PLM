@@ -219,6 +219,20 @@ def test_gemini_review_of_project_24s_songs_is_kept_in_code() -> None:
                           seasonal=seasonal) is None  # the template's own word
 
 
+def test_claude_never_sees_synth_chops_in_a_template(tmp_path: Path) -> None:
+    """2026-12-21: Claude kept a pre-v12 template's "soft pitched synth chops"."""
+    from dataclasses import replace
+
+    from plm_platform.dashboard.director import Brief, songs_prompt
+
+    _, music = _wired(tmp_path, FakeRunner({}))
+    song = waiting_songs([music], ["trk_1"])[0]
+    chops = replace(song, text="deep future garage, soft pitched synth chops, warm pads, "
+                               "instrumental")
+    sent = songs_prompt(Brief(direction={}, songs=[chops], recent=[]))
+    assert "chops" not in sent and "soft filtered synth stabs" in sent
+
+
 def test_a_winter_theme_adds_carol_and_jingle_to_exclude() -> None:
     from plm_platform.dashboard.director import THEME_EXCLUDES
 
