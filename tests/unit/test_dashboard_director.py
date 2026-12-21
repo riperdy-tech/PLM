@@ -125,8 +125,8 @@ def test_a_text_keeps_to_the_instruments_of_the_videos_templates() -> None:
 def test_a_template_phrase_with_dark_in_it_may_be_kept_word_for_word() -> None:
     """2026-12-21: P3's future garage writes "dark spacious production"; Claude kept it,
     as told, and 6 of #24's songs were refused as a dark mood."""
-    templates = ["deep future garage, focused, warm sub bass, dark spacious production, "
-                 "instrumental"]
+    templates = [("deep future garage, focused, warm sub bass, dark spacious production, "
+                  "instrumental")]
     kept = "deep future garage, focused, foggy pad, dark spacious production, instrumental"
     assert styles_problem(kept, FACTS, templates=templates) is None
     for added in ("deep future garage, dark moody pads, instrumental",
