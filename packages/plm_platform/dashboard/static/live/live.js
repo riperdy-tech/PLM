@@ -1083,14 +1083,21 @@ function songsSection(p) {
 }
 
 function picturesSection(p) {
+  // Owner 2026-12-21: the picture prompts come with the song prompts at the start, so the
+  // pictures can be made while the songs are; they move to the video when it is built.
+  const early = Boolean((p.art || [])[0] && p.art[0].early);
   const card = h('section', { class: `step ${p.art_waiting ? 'waiting' : ''}` },
     h('div', { class: 'step-head' }, h('h2', {}, '2. Pictures (thumbnail and video picture)'),
-      p.art_waiting ? h('span', { class: 'badge badge-review' }, 'waiting for you') : h('span', { class: 'badge' }, (p.art || []).length ? 'done' : 'not asked yet')));
-  if (!(p.art || []).length) { card.append(h('p', { class: 'muted' }, 'The pictures are asked for once the playlist is built.')); return card; }
+      p.art_waiting ? h('span', { class: 'badge badge-review' }, 'waiting for you')
+        : early ? h('span', { class: 'badge badge-review' }, 'you can make them now')
+          : h('span', { class: 'badge' }, (p.art || []).length ? 'done' : 'not asked yet')));
+  if (!(p.art || []).length) { card.append(h('p', { class: 'muted' }, 'The picture prompts appear here while the songs are asked for.')); return card; }
   card.append(h('p', { class: 'muted' }, 'Make each picture in Nano Banana Pro (16:9, full size). When all three are uploaded, pick the one the whole video shows; it is also the first thumbnail.'));
+  if (early) card.append(h('p', { class: 'notice' }, 'You can make and upload the pictures now, while the songs are made. They move to the video when the playlist is built; then you pick the one the video shows.'));
   if (p.review) card.append(h('p', { class: 'notice' }, 'To change the pictures now: step 3, Request changes, Pictures. The video is made again from the new picture A, before anything is uploaded.'));
   for (const [i, job] of p.art.entries()) {
     const current = i === 0;
+    const canUpload = current && (p.art_waiting || job.early);
     const box = h('details', { class: 'variant', open: current, 'data-key': `art:${job.media_package_id}` },
       h('summary', {}, h('strong', {}, current ? 'Current pictures' : 'Earlier version'), h('span', { class: 'muted mono' }, ` ${job.media_package_id} (${job.status})`)));
     // The director (owner 2026-11-28): Claude writes each picture's prompt, the code checks it.
@@ -1115,7 +1122,7 @@ function picturesSection(p) {
           v.saved.length ? h('span', { class: 'saved' }, `saved: ${v.saved.join(', ')}`) : h('span', { class: 'missing' }, 'missing')),
         h('details', { 'data-key': `prompt:${job.media_package_id}:${v.letter}`, open: !v.saved.length }, h('summary', {}, 'Prompt'), h('div', { class: 'prompt' }, v.prompt || '')),
         h('div', { class: 'row-actions' }, copyButton(v.prompt || ''),
-          current && p.art_waiting ? uploadInput('image/png,image/jpeg,image/webp', url) : null),
+          canUpload ? uploadInput('image/png,image/jpeg,image/webp', url) : null),
         v.saved.length ? h('img', { class: 'preview', src: `${url}?v=${encodeURIComponent(v.saved.join(','))}`, alt: `picture ${v.letter}` }) : null));
     }
     if (current && p.art_waiting) {

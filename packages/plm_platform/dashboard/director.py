@@ -329,6 +329,33 @@ def seasonal_sounds(theme: str) -> tuple[str, ...]:
     return SEASONAL_SOUNDS if theme and _WINTER_THEME.search(theme) else ()
 
 
+WINTER_SCENE: Final = (
+    "Winter holiday season: snow falling outside, warm string lights and a small "
+    "decorated tree or a wreath in the scene, cozy and festive but uncluttered.")
+"""What a winter, Christmas or year-end theme adds to a template picture prompt (owner
+2026-12-21: festive cues in all three pictures)."""
+_FESTIVE: Final = re.compile(
+    r"\b(?:snow\w*|string lights|fairy lights|christmas|tree|wreath|garland|ornaments?|"
+    r"festive|holiday|lanterns?)\b", re.IGNORECASE)
+
+
+def theme_scene(theme: str) -> str:
+    """The sentence a theme adds to a template picture prompt ("" for no theme)."""
+    if not theme:
+        return ""
+    if seasonal_sounds(theme):
+        return WINTER_SCENE
+    return f"Seasonal theme: {theme}, shown through the setting and the light."
+
+
+def theme_problem(scene: str, theme: str) -> str | None:
+    """Why Claude's scene does not show a winter, Christmas or year-end theme, or ``None``
+    (owner 2026-12-21: "make sure the images are also reflecting theme")."""
+    if seasonal_sounds(theme) and not _FESTIVE.search(scene):
+        return "does not show the theme (no snow, string lights, tree or wreath)"
+    return None
+
+
 PHRASES_MAX: Final = 18
 """Comma-separated phrases a text may have: the tool follows a short text better than a
 long one (owner 2026-12-14, after reading Suno's guides)."""
@@ -795,6 +822,12 @@ def _store_art(brief: ArtBrief, written: Mapping[str, tuple[str, str, str]],
         else:
             variant.update(written_by="template",
                            director_refused=refused.get(letter, director.get("reason")))
+            extra = theme_scene(str(brief.direction.get("owner_theme") or ""))
+            prompt = str(variant.get("prompt") or "")
+            if extra and extra not in prompt:  # the template shows the theme too
+                if md is not None:
+                    md = md.replace(prompt, f"{prompt} {extra}", 1)
+                variant["prompt"] = f"{prompt} {extra}"
     job["written_by"] = "claude" if written else "template"
     job["director"] = director
     _write_atomic(brief.folder / "job.json", json.dumps(job, indent=1, ensure_ascii=False))
@@ -1503,12 +1536,14 @@ class Director:
                      if p.get("phrase")}
             written: dict[str, tuple[str, str, str]] = {}
             refused: dict[str, str] = {}
+            theme = str(brief.direction.get("owner_theme") or "")
             for variant in brief.variants:
                 got = by_letter.get(variant.letter) or {}
                 scene, phrase, zone = (" ".join(str(got.get(k) or "").split())
                                        for k in ("scene", "phrase", "text_zone"))
                 problem = ("no picture from Claude" if not got
-                           else art_problem(scene, phrase, zone, taken=taken))
+                           else art_problem(scene, phrase, zone, taken=taken)
+                           or theme_problem(scene, theme))
                 if problem is None:
                     written[variant.letter] = (scene, phrase, zone)
                     taken.add(phrase)

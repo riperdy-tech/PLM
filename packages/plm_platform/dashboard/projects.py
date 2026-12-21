@@ -256,6 +256,7 @@ _NOTE_LINES: Final[dict[str, tuple[str, str]]] = {
     "edit_text": ("you", "You edited the title, description or tags"),
     "choose_thumbnail": ("you", "You chose the first thumbnail"),
     "new_art": ("you", "You asked for new pictures"),
+    "early_art": ("done", "The pictures made at the start moved to this video"),
 }
 
 
@@ -311,10 +312,12 @@ class ProjectStore:
             "and t.to_state = 'POLICY_CHECKED'")}
         facts = {r["experiment_id"]: r for r in self._rows(
             "select e.experiment_id, g.subgenre, s.duration_min_seconds, "
-            "s.duration_max_seconds, v.visual_world from experiments.experiments e "
+            "s.duration_max_seconds, v.visual_world, t.thumbnail_family "
+            "from experiments.experiments e "
             "left join experiments.content_genomes g on g.fingerprint = e.base_genome_fingerprint "
             "left join experiments.playlist_specs s on s.experiment_id = e.experiment_id "
-            "left join experiments.visual_specs v on v.experiment_id = e.experiment_id")}
+            "left join experiments.visual_specs v on v.experiment_id = e.experiment_id "
+            "left join experiments.thumbnail_specs t on t.experiment_id = e.experiment_id")}
         packages: dict[str, dict[str, Any]] = {}
         for row in self._rows(
                 "select experiment_id, media_package_id, status, video_duration_seconds, "
@@ -346,6 +349,7 @@ class ProjectStore:
             run["length"] = ([fact["duration_min_seconds"], fact["duration_max_seconds"]]
                              if fact.get("duration_min_seconds") else None)
             run["visual_world"] = fact.get("visual_world")
+            run["thumbnail_family"] = fact.get("thumbnail_family")
             pkg = packages.get(str(exp.get("experiment_id"))) or {}
             run["media_package_id"] = pkg.get("media_package_id")
             run["package_status"] = pkg.get("status")

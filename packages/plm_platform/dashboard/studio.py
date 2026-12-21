@@ -72,6 +72,7 @@ from .director import (
 )
 from .director_packaging import art_context, review_choices
 from .director_qa import qa_summary
+from .early_art import EARLY_ID, adopt, adopted_into, early_id, write_early_job
 from .projects import (
     FINISHED,
     explain_hold,
@@ -809,18 +810,64 @@ class Studio:
 
     # -- the director (Claude's song prompts) -----------------------------------------------
 
+    def _early_art(self, run: Mapping[str, Any], hold: Mapping[str, Any] | None) -> None:
+        """Write the run's early picture job while it waits for its songs (once), and
+        start Claude's prompts for it."""
+        inbox = self.paths.art_inbox
+        job_id = early_id(run.get("experiment_id"))
+        if (inbox is None or job_id is None or hold is None
+                or hold.get("reason_code") != SONGS_REASON or run.get("media_package_id")):
+            return
+        folder = inbox / job_id
+        if not (folder / "job.json").is_file():
+            style = str(run.get("style") or "")
+            try:
+                write_early_job(inbox, job_id,
+                                title=run.get("title")
+                                or f"{STYLE_LABELS.get(style, style)} focus music".strip(),
+                                thumbnail_family=run.get("thumbnail_family"),
+                                visual_world=str(run.get("visual_world") or ""),
+                                theme=self.run_theme(run))
+            except Exception:  # noqa: BLE001 - P6 still asks for the pictures later
+                return
+        if self.director is not None and art_job_open(folder) is not None:
+            self.director.write_art(f"art:{job_id}", functools.partial(
+                self._art_brief, run, folder))
+
+    def _early_art_view(self, run: Mapping[str, Any]) -> list[dict[str, Any]]:
+        """The early picture job on the project page, until it moves into a package."""
+        job_id = early_id(run.get("experiment_id"))
+        inbox = self.paths.art_inbox
+        if job_id is None or inbox is None or not (inbox / job_id / "job.json").is_file() \
+                or adopted_into(inbox / job_id):
+            return []
+        return [{**self._project_art(job_id, "early"), "early": True}]
+
     @staticmethod
     def _director_key(run: Mapping[str, Any], hold: Mapping[str, Any]) -> str:
         return f"{run['workflow_id']}:{hold.get('case_id')}"
 
     def _direct(self, run: Mapping[str, Any], hold: Mapping[str, Any] | None) -> None:
         """Start Claude's one request for a run that waits for its songs or for its
-        pictures (in the background; nothing waits on it)."""
-        if self.director is not None and hold is not None and (
+        pictures (in the background; nothing waits on it). At the songs step the run's
+        early picture job is written too (owner 2026-12-21), and when P6 asks for the
+        pictures that job moves into the package's folder."""
+        self._early_art(run, hold)
+        if hold is not None and (
                 hold.get("reason_code") == ART_REASON and self.paths.art_inbox is not None):
+            early_name = early_id(run.get("experiment_id"))
+            early = None if early_name is None else self.paths.art_inbox / early_name
+            if early is not None and self.director is not None \
+                    and self.director.writing(f"art:{early.name}"):
+                return  # Claude is still writing the early prompts: move them when done
             for package_id in self._package_ids(hold):
                 folder = self.paths.art_inbox / package_id
-                if _PACKAGE.match(package_id) and art_job_open(folder) is not None:
+                if _PACKAGE.match(package_id) and early is not None and early.is_dir() \
+                        and adopt(early, folder, package_id):
+                    self._add_note("early_art", "pictures from the start of the project",
+                                   workflow_id=run["workflow_id"], media_package_id=package_id)
+                if self.director is not None and _PACKAGE.match(package_id) \
+                        and art_job_open(folder) is not None:
                     self.director.write_art(f"art:{package_id}", functools.partial(
                         self._art_brief, run, folder))
             return
@@ -997,7 +1044,8 @@ class Studio:
         if inbox is None:
             raise _refuse(503, "art_inbox_not_configured", "PLM_THUMBNAIL_ART_INBOX is not set")
         folder = inbox / package_id
-        if _PACKAGE.match(package_id) is None or not (folder / "job.json").is_file():
+        if (_PACKAGE.match(package_id) is None and EARLY_ID.match(package_id) is None) \
+                or not (folder / "job.json").is_file():
             raise _refuse(404, "thumbnail_job_unknown", f"no thumbnail job for {package_id}")
         return folder
 
@@ -1713,6 +1761,7 @@ class Studio:
         # Only versions that asked for pictures (an art job): a failed render never did.
         art = [job for job in (self._project_art(str(p["media_package_id"]), str(p["status"]))
                                for p in packages) if job["variants"]]
+        art = art or self._early_art_view(run)
         latest = packages[0]["media_package_id"] if packages else None
         video = self._project_video(str(latest)) if latest else None
         # Step 2's controls whenever the package waits for art and nothing runs for it,

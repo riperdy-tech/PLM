@@ -25,7 +25,16 @@ in the background (ADR-0048). The owner chose (2026-12-21):
   `SEASONAL_SOUNDS` (celesta, glockenspiel, music box) that no template has. Two such
   sounds in one song are refused, and so is any other new instrument.
 * Pictures: `ART_SYSTEM` has an OWNER THEME rule (setting and light, no Santa or
-  clip-art, the phrase stays about focus or work).
+  clip-art, the phrase stays about focus or work). For a winter, Christmas or year-end
+  theme the code checks it too (owner 2026-12-21, "make sure the images are also
+  reflecting theme"): `theme_problem` refuses a scene with no snow, string lights, tree,
+  wreath or similar, and a template prompt kept instead gets `WINTER_SCENE` added.
+* Picture prompts from the start (owner 2026-12-21: no need to wait for the songs):
+  at the songs step the Studio writes the run's picture job in
+  `<art inbox>/early_<experiment id>/` (`early_art.py`), Claude writes its prompts, and
+  the owner can save A, B and C there while making the songs. When P6 asks for the
+  pictures, the job, the images and the pick move into the package's folder (P6's own
+  job kept as `p6-job.json`), and the owner only picks the picture the video shows.
 * Titles: `PACKAGING_SYSTEM` asks for exactly one title with the theme's strongest
   search word and two with a lasting word. All the usual title checks still apply.
 

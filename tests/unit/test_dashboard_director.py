@@ -629,6 +629,25 @@ def test_the_picture_request_carries_the_owners_theme(tmp_path: Path) -> None:
     assert "string lights" in call["system"] and "No Santa" in call["system"]
 
 
+def test_a_picture_that_does_not_show_the_theme_keeps_a_themed_template(
+        tmp_path: Path) -> None:
+    """Owner 2026-12-21: "make sure the images are also reflecting theme"."""
+    from plm_platform.dashboard.director import WINTER_SCENE
+
+    answer = _art_answer()
+    answer["pictures"][0]["scene"] += ", a small decorated tree by the window"
+    studio, art = _art_wired(tmp_path, FakeRunner(answer))
+    studio.director.remember_run_theme("wf_1", "Christmas / year-end")
+    studio.projects()
+    job = json.loads((art / PKG / "job.json").read_text(encoding="utf-8"))
+    a, b, c = job["variants"]
+    assert a["written_by"] == "claude" and WINTER_SCENE not in a["prompt"]
+    for kept in (b, c):
+        assert kept["written_by"] == "template" and "the theme" in kept["director_refused"]
+        assert kept["prompt"].endswith(WINTER_SCENE)
+    assert (art / PKG / "PROMPTS.md").read_text(encoding="utf-8").count(WINTER_SCENE) == 2
+
+
 def test_a_picture_that_fails_a_check_keeps_the_template(tmp_path: Path) -> None:
     runner = FakeRunner({})
     studio, art = _art_wired(tmp_path, runner)
