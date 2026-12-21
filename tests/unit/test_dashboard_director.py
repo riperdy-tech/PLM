@@ -30,6 +30,7 @@ from plm_platform.dashboard.director import (
     exclude_problem,
     exclude_text,
     parse_cli_output,
+    seasonal_sounds,
     styles_problem,
     waiting_songs,
 )
@@ -119,6 +120,39 @@ def test_a_text_keeps_to_the_instruments_of_the_videos_templates() -> None:
         assert problem is not None and repr(named) in problem, problem
     assert styles_problem("organic downtempo, warm pads, instrumental", FACTS,
                           templates=templates) is None  # "organic" is not an organ
+
+
+def test_a_winter_theme_lets_a_song_add_one_soft_bell_sound() -> None:
+    """Owner 2026-12-21: "subtle festive" for a Christmas / year-end video: the deep-focus
+    sound stays, and a song may add one seasonal colour none of the templates has."""
+    templates = ["deep chillstep, calm, warm pads, round sub bass, instrumental"]
+    bells = "deep chillstep, calm, warm pads, distant celesta shimmer, instrumental"
+    seasonal = seasonal_sounds("Christmas / year-end")
+    assert seasonal and seasonal_sounds("winter evening") == seasonal
+    assert seasonal_sounds("") == () and seasonal_sounds("rainy city") == ()
+    assert styles_problem(bells, FACTS, templates=templates, seasonal=seasonal) is None
+    assert "celesta" in str(styles_problem(bells, FACTS, templates=templates))  # no theme
+    two = "deep chillstep, warm pads, celesta, soft glockenspiel, instrumental"
+    assert "one seasonal" in str(styles_problem(two, FACTS, templates=templates,
+                                                seasonal=seasonal))
+    trumpet = "deep chillstep, warm pads, soft trumpet, instrumental"
+    assert "trumpet" in str(styles_problem(trumpet, FACTS, templates=templates,
+                                           seasonal=seasonal))
+
+
+def test_the_song_request_carries_the_owners_theme(tmp_path: Path) -> None:
+    runner = FakeRunner({})
+    studio, music = _wired(tmp_path, runner)
+    studio.director.remember_run_theme("wf_1", "Christmas / year-end")
+    stems = [s.stem for s in waiting_songs([music], ["trk_1"])]
+    festive = GOOD.replace("soft analog pluck", "soft analog pluck, faint music box")
+    runner.answer = _answer(stems, [festive, GOOD])
+    studio.projects()
+    (call,) = runner.calls
+    assert "Christmas / year-end" in call["prompt"] and "OWNER THEME" in call["system"]
+    record = json.loads((music / "trk_1.songs.json").read_text(encoding="utf-8"))
+    assert record["songs"]["v1"]["lines"][1] == festive  # the bell sound is accepted
+    assert studio.project(2)["theme"] == "Christmas / year-end"  # wf_1, the second run
 
 
 def test_claudes_exclude_starts_with_the_vocal_items() -> None:
@@ -583,6 +617,16 @@ def test_claude_writes_the_three_picture_prompts_once(tmp_path: Path) -> None:
     assert len(runner.calls) == 1
     (entry,) = _log(tmp_path)
     assert entry["what"] == "thumbnail_prompts" and entry["accepted"] == 3 and entry["stored"]
+
+
+def test_the_picture_request_carries_the_owners_theme(tmp_path: Path) -> None:
+    runner = FakeRunner(_art_answer())
+    studio, _ = _art_wired(tmp_path, runner)
+    studio.director.remember_run_theme("wf_1", "Christmas / year-end")
+    studio.projects()
+    (call,) = runner.calls
+    assert '"owner_theme": "Christmas / year-end"' in call["prompt"]
+    assert "string lights" in call["system"] and "No Santa" in call["system"]
 
 
 def test_a_picture_that_fails_a_check_keeps_the_template(tmp_path: Path) -> None:

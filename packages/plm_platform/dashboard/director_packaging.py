@@ -219,7 +219,10 @@ PACKAGING_SYSTEM: Final = (
     "and the main search words; line 2: secondary search words and that there are no "
     "vocals. Each line one sentence of at most 250 characters, with no timestamps, links, "
     "hashtags or tracklist (those stay below the two lines unchanged). Answer only with "
-    "the requested JSON.")
+    "the requested JSON. When the owner gives a theme for this video (e.g. Christmas / "
+    "year-end), exactly one title names it with its strongest search word (Christmas) and "
+    "the other two use a word that lasts past the holiday (Winter), so the test shows "
+    "which works; the description lines mention the theme once.")
 
 PACKAGING_SCHEMA: Final[dict[str, Any]] = {
     "type": "object",
@@ -242,6 +245,8 @@ class PackagingBrief:
     history: list[dict[str, Any]]
     conflicts: Callable[[str], Sequence[str]]
     """P6's title check over channel memory (this package left out)."""
+    theme: str = ""
+    """The owner's theme typed at Start (owner 2026-12-21)."""
 
 
 def packaging_prompt(brief: PackagingBrief) -> str:
@@ -254,6 +259,8 @@ def packaging_prompt(brief: PackagingBrief) -> str:
         "The description's first two lines now (replace these two): "
         f"{json.dumps(brief.lines, ensure_ascii=False)}\n\n"
         f"The owner's notes on this video: {json.dumps(brief.notes, ensure_ascii=False)}\n\n"
+        + (f"The owner's theme for this video: {json.dumps(brief.theme, ensure_ascii=False)}"
+           "\n\n" if brief.theme else "") +
         "The channel's recent videos, newest first, with their YouTube results (ctr_pct: "
         "click-through rate in percent; packaging_verdict \"packaging\": the picture and "
         "title were shown but few clicked) and the owner's notes on them:\n"
@@ -334,7 +341,7 @@ def _brief(studio: Studio, case: Mapping[str, Any], package_id: str,
         notes=[str(n.get("note")) for n in notes
                if (workflow_id and n.get("workflow_id") == workflow_id)
                or n.get("media_package_id") == package_id],
-        history=history, conflicts=conflicts)
+        history=history, conflicts=conflicts, theme=studio.run_theme(run))
 
 
 def _job(director: Director, key: str, path: Path,

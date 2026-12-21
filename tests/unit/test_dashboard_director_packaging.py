@@ -161,6 +161,24 @@ def test_only_the_first_hook_title_of_claudes_three_is_offered(tmp_path: Path) -
     assert "open" in shown["refused"]["B"]
 
 
+def test_the_owners_theme_reaches_the_title_request(tmp_path: Path) -> None:
+    """Owner 2026-12-21: a Christmas / year-end video; one title says Christmas, two say
+    Winter, so Test & Compare shows which works."""
+    runner = FakeRunner(_answer())
+    studio = _wired(tmp_path, runner)
+    studio.director.remember_run_theme("wf_1", "Christmas / year-end")
+    _choices(studio)
+    (call,) = runner.calls
+    assert "The owner's theme for this video: \"Christmas / year-end\"" in call["prompt"]
+    assert "exactly one title names it" in call["system"]
+
+
+def test_without_a_theme_the_title_request_names_none(tmp_path: Path) -> None:
+    runner = FakeRunner(_answer())
+    _choices(_wired(tmp_path, runner))
+    assert "owner's theme" not in runner.calls[0]["prompt"]
+
+
 def test_piano_and_synth_matches_its_genre_written_with_and() -> None:
     assert title_problem("Piano and Synth Music for Deep Focus", genre="Piano & Synth",
                          conflicts=_no_conflict) is None

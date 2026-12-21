@@ -315,6 +315,20 @@ _NOVELTY_WORD: Final = re.compile(
 def instruments_named(text: str) -> set[str]:
     """The :data:`_NOVELTY` instruments ``text`` names (``"pan flute"``, not ``"flute"``)."""
     return {found.group(1).lower() for found in _NOVELTY_WORD.finditer(text)}
+
+
+SEASONAL_SOUNDS: Final = ("celesta", "celeste", "glockenspiel", "music box")
+"""The soft bell sounds a winter or Christmas theme lets a song add, one per song (owner
+2026-12-21: "subtle festive": the deep-focus sound stays, one seasonal colour per song)."""
+_WINTER_THEME: Final = re.compile(
+    r"christmas|xmas|holiday|festive|winter|snow|year[\s-]?end|new\s+year", re.IGNORECASE)
+
+
+def seasonal_sounds(theme: str) -> tuple[str, ...]:
+    """The seasonal sounds the owner's ``theme`` allows (none for no theme or another)."""
+    return SEASONAL_SOUNDS if theme and _WINTER_THEME.search(theme) else ()
+
+
 PHRASES_MAX: Final = 18
 """Comma-separated phrases a text may have: the tool follows a short text better than a
 long one (owner 2026-12-14, after reading Suno's guides)."""
@@ -372,10 +386,12 @@ def _artist_problem(text: str) -> str | None:
 
 
 def styles_problem(text: str, facts: Facts, *, box: str = "Styles",
-                   templates: Sequence[str] = ()) -> str | None:
+                   templates: Sequence[str] = (), seasonal: Sequence[str] = ()) -> str | None:
     """Why Claude's Styles (or Prompt) text cannot be used, or ``None``. ``box``: the
     song's box (``Styles`` for Suno, ``Prompt`` for Flow Music); ``templates``: this
-    video's template texts, whose instruments are the only ones a text may name."""
+    video's template texts, whose instruments are the only ones a text may name;
+    ``seasonal``: the owner's theme's sounds (:func:`seasonal_sounds`), of which a text
+    may add one."""
     if len(text) > TEXT_LIMIT:
         return f"is more than {TEXT_LIMIT} characters ({len(text)})"
     if not text.strip():
@@ -392,10 +408,15 @@ def styles_problem(text: str, facts: Facts, *, box: str = "Styles",
             return "does not end with instrumental"
     if templates:
         allowed_instruments = set().union(*(instruments_named(t) for t in templates))
-        foreign = sorted(instruments_named(text) - allowed_instruments)
+        added = instruments_named(text) - allowed_instruments
+        foreign = sorted(added - set(seasonal))
         if foreign:
             return (f"names {foreign[0]!r}, an instrument none of this video's songs has "
                     "(stay with the sub-style's instruments)")
+        festive = sorted(added & set(seasonal))
+        if len(festive) > 1:
+            return (f"names {festive[0]!r} and {festive[1]!r}: at most one seasonal sound "
+                    "per song")
     vocal = _VOCAL_WORD.search(_VOCAL_NEGATED.sub(" ", text))
     if vocal:
         return f"names a vocal part ({vocal.group(0)!r})"
@@ -812,6 +833,11 @@ SONGS_SYSTEM: Final = (
     "texture, and differ from the recent videos' prompts, not by new instruments. Keep "
     "the template's concrete sonic descriptors; do not replace them with vague words "
     "(\"clean soft glow\").\n"
+    "OWNER THEME (only when the request gives one): keep the deep-focus sound and let "
+    "the theme show as colour: warmer, glowing texture words and, for a winter, Christmas "
+    "or year-end theme, at most one soft seasonal sound per song (celesta, glockenspiel or "
+    "music box, or a faint sleigh-bell shimmer), set back with the pad, never the lead; "
+    "never a carol, a known melody or a festive lead.\n"
     f"EXCLUDE (Styles box only): at most {EXCLUDE_MAX} short items as plain words, "
     "starting \"vocals, singing, choir\"; for a song whose template excludes drums add "
     "\"drums, percussion\"; then what would pull attention (EDM drop, harsh lead synth, "
@@ -868,6 +894,7 @@ def songs_prompt(brief: Brief) -> str:
 
 
 _SONG_CONTEXT: Final = (
+    ("theme", "The owner's theme for this video (follow the OWNER THEME rule)"),
     ("video_brief", "The video's brief (what this video is about; let the songs fit it)"),
     ("sound_findings", ("What the measurements found about the last videos' sound (move "
                        "away from what they share)")),
@@ -904,6 +931,11 @@ ART_SYSTEM: Final = (
     "- Keep each picture's assigned look, but invent a fresh, striking scene, unlike the "
     "recent videos' pictures. Only A uses the video's visual world; B and C take completely "
     "different settings, unlike each other.\n\n"
+    "OWNER THEME (only when the video gives an owner_theme): show it in all three "
+    "pictures through setting and light. For Christmas or year-end: snow outside, warm "
+    "string lights, a small decorated tree or a wreath, while each picture keeps one clear "
+    "focal subject and its clean text zone. No Santa, no cartoon or clip-art style, no "
+    "crowded decorations. The phrase stays about focus or work (WINTER FOCUS is fine).\n\n"
     "TEXT OVERLAY RULES:\n"
     "- The image has NO text: write the scene with no words, letters or quotation marks.\n"
     "- The phrase is drawn afterwards in a clean unstroked heavy white sans-serif over a soft "
@@ -1341,6 +1373,17 @@ class Director:
         runs[workflow_id] = dict(brief)
         self._save_cache(runs=dict(list(runs.items())[-50:]))
 
+    def remember_run_theme(self, workflow_id: str, theme: str) -> None:
+        """The owner's theme for a run, typed at Start (owner 2026-12-21: "mix in a bit of
+        Christmas-like, year-end vibe"), for its songs, pictures and titles."""
+        themes = dict(self._cached().get("themes") or {})
+        themes[workflow_id] = theme
+        self._save_cache(themes=dict(list(themes.items())[-50:]))
+
+    def run_theme(self, workflow_id: str) -> str:
+        found = (self._cached().get("themes") or {}).get(workflow_id)
+        return found if isinstance(found, str) else ""
+
     def run_brief(self, workflow_id: str) -> dict[str, Any] | None:
         found = self.run_briefs().get(workflow_id)
         return dict(found) if isinstance(found, dict) else None
@@ -1394,6 +1437,7 @@ class Director:
                 raise DirectorUnavailable("invalid_answer", "no list of songs")
             by_stem = {str(a.get("stem")): a for a in answered if isinstance(a, dict)}
             templates = [song.text for song in brief.songs]
+            seasonal = seasonal_sounds(str(brief.context.get("theme") or ""))
             written: dict[str, list[str]] = {}
             refused: dict[str, str] = {}
             for song in brief.songs:
@@ -1406,7 +1450,7 @@ class Director:
                     exclude = None  # only Suno's sheet has an Exclude box
                 problem = ("no text from Claude" if not got
                            else styles_problem(text, song.facts, box=song.field,
-                                               templates=templates)
+                                               templates=templates, seasonal=seasonal)
                            or (exclude_problem(exclude) if exclude else None))
                 if problem is None:
                     written[song.stem] = _new_lines(song, text, exclude)

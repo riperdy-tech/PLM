@@ -214,6 +214,20 @@ def test_use_claudes_brief_passes_it_to_the_run(tmp_path: Path) -> None:
     assert "direction" not in calls[-1]  # the owner did not click it
 
 
+def test_the_owners_theme_is_kept_for_the_run(tmp_path: Path) -> None:
+    async def start(*args: Any, **extra: Any) -> dict[str, Any]:
+        return {"workflow_id": "pipeline.xmas"}
+
+    studio = _brief_studio(tmp_path, FakeRunner(BRIEF))
+    studio.start = start
+    asyncio.run(studio.start_run("flow_music", "organic_electronic", "60m",
+                                 theme="  Christmas /  year-end "))
+    assert studio.director.run_theme("pipeline.xmas") == "Christmas / year-end"
+    assert studio.director.run_brief("pipeline.xmas") is None  # not Claude's brief
+    with pytest.raises(ActionRefused, match="theme_too_long"):
+        asyncio.run(studio.start_run("flow_music", "organic_electronic", "60m", theme="x" * 61))
+
+
 def test_use_brief_is_refused_while_claude_is_still_thinking(tmp_path: Path) -> None:
     studio = _brief_studio(tmp_path, FakeRunner(BRIEF))
     studio.director.spawn = lambda job: None  # never finishes

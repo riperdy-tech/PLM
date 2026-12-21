@@ -326,6 +326,8 @@ def minutes_length(length: str) -> int | None:
         return None
     value = int(found.group(1))
     return value if MINUTES_RANGE[0] <= value <= MINUTES_RANGE[1] else None
+THEME_LIMIT: Final = 60
+"""Characters of the owner's theme typed at Start (a few words: "Christmas / year-end")."""
 RENDER_SECONDS_PER_VIDEO_SECOND: Final[float] = 0.35
 """The still video's render time per second of video at 1440p, the import's and the
 remake's time estimate: 0.24 on 2026-11-09 (97 minutes in about 23), 0.34 on 2026-12-20
@@ -616,7 +618,9 @@ class Studio:
                     self.package(str(row.media_package_id)), row.title)
             except Exception:  # noqa: BLE001, S112 - an unreadable package adds nothing
                 continue
-        return {k: v for k, v in {"video_brief": video_brief, "sound_findings": findings,
+        theme = self.director.run_theme(str(run["workflow_id"])) if self.director else ""
+        return {k: v for k, v in {"theme": theme,
+                                  "video_brief": video_brief, "sound_findings": findings,
                                   "owner_notes": self._owner_notes(),
                                   "rules_of_thumb": direction.label_rules()}.items() if v}
 
@@ -855,6 +859,12 @@ class Studio:
                           if inbox == songs[0].sheet.parent), None)},
             songs=songs, recent=recent, context=self._song_context(run))
 
+    def run_theme(self, run: Mapping[str, Any]) -> str:
+        """The owner's theme typed at this run's Start ("" for none)."""
+        if self.director is None or not run.get("workflow_id"):
+            return ""
+        return self.director.run_theme(str(run["workflow_id"]))
+
     def _art_brief(self, run: Mapping[str, Any], folder: Path) -> ArtBrief | None:
         """The package's three template pictures with their looks, the video's title,
         style and song prompts, and the recent videos' pictures."""
@@ -880,6 +890,7 @@ class Studio:
             "title": job.get("title") or run.get("title"),
             "sub_style": STYLE_LABELS.get(str(run.get("style")), run.get("style")),
             "visual_world": run.get("visual_world"), "song_prompts": songs,
+            **({"owner_theme": self.run_theme(run)} if self.run_theme(run) else {}),
             **art_context(self, run, folder.name)},  # plan §2.4: memory and new-art notes
             variants=variants, rules=" ".join(guide.rules),
             recent=recent_art(folder.parent, exclude=folder.name))
@@ -1740,6 +1751,7 @@ class Studio:
             "can_replace_songs": reason in (ART_REASON, APPROVAL_REASON) and bool(video),
             "youtube": run.get("youtube"),
             "working": busy,
+            "theme": self.run_theme(run) or None,
             "notes": [n for n in self.notes() if n.get("workflow_id") == run["workflow_id"]],
         }
 
@@ -1861,7 +1873,7 @@ class Studio:
 
     async def start_run(self, music: str, subgenre: str | None = None,
                         length: str = "90_120m", request_id: str | None = None,
-                        use_brief: bool = False) -> Any:
+                        use_brief: bool = False, theme: str | None = None) -> Any:
         """Start a run whose song prompts are for ``music`` (``suno`` or ``flow_music``);
         its inbox must be configured, or nobody could hand the songs in. ``subgenre`` is
         the owner's sub-style, one P2 has an arm for; ``None`` lets P2 pick.
@@ -1869,7 +1881,13 @@ class Studio:
         sends the same id, so P2 answers with the first cycle (review 2026-11-26 #14).
         ``use_brief``: the owner clicked "Use Claude's brief" (variety plan §2.1): the
         current brief's world, thumbnail style, motion profile and concept go to P3, which
-        checks them again; the sub-style must be the brief's."""
+        checks them again; the sub-style must be the brief's. ``theme``: the owner's
+        theme for this video ("Christmas / year-end"), which Claude's songs, pictures and
+        titles follow (owner 2026-12-21)."""
+        theme = " ".join((theme or "").split())
+        if len(theme) > THEME_LIMIT:
+            raise _refuse(422, "theme_too_long",
+                          f"keep the theme to {THEME_LIMIT} characters ({len(theme)})")
         if self.start is None:
             raise _refuse(503, "start_not_configured", "starting runs is not configured")
         if length not in LENGTH_CHOICES and minutes_length(length) is None:
@@ -1917,6 +1935,10 @@ class Studio:
             workflow = started.get("workflow_id") if isinstance(started, dict) else None
             if workflow:
                 self.director.remember_run_brief(str(workflow), brief)
+        if theme and self.director is not None:
+            workflow = started.get("workflow_id") if isinstance(started, dict) else None
+            if workflow:
+                self.director.remember_run_theme(str(workflow), theme)
         return started
 
 

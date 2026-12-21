@@ -646,6 +646,7 @@ function statusBadge(p) {
 
 let styleSelect = null;
 let lengthSelect = null;
+let themeInput = null;
 let useBrief = false;  // the owner clicked "Use Claude's brief" (kept across redraws)
 function styleName(styles, id) { return (styles.labels || {})[id] || id || 'no sub-style'; }
 
@@ -657,6 +658,7 @@ function startCard(s) {
   // Owner 2026-11-23: the length is typed in whole minutes; P3 plans 5 minutes either side.
   const [minMinutes, maxMinutes] = s.minutes_range || [20, 120];
   const keepLength = lengthSelect ? lengthSelect.value : '90';
+  const keepTheme = themeInput ? themeInput.value : '';
   // Owner 2026-12-04: the automatic pick weighs each style's YouTube results (first-week
   // watch minutes vs the channel's median); each style says what it earned.
   const perf = styles.performance || {};
@@ -736,17 +738,24 @@ function startCard(s) {
   showPreview();
   // One id per Start form: a repeated click (or a retry after a lost answer) sends the
   // same id, and P2 answers with the cycle it already started (review 2026-11-26 #14).
+  // The owner's theme for this video (owner 2026-12-21: "a bit of Christmas, year-end
+  // vibe"): Claude's songs, pictures and titles follow it. Empty: no theme.
+  themeInput = h('input', { type: 'text', maxlength: '60', size: '28', value: keepTheme,
+    'data-keep': '1', placeholder: 'optional, e.g. Christmas / year-end' });
   const requestId = (window.crypto && crypto.randomUUID) ? crypto.randomUUID()
     : `start-${Date.now()}-${Math.random().toString(16).slice(2)}`;
   const start = (label, music) => actionButton(`Start with ${label} prompts`, 'btn-ok big',
     () => authedSend('/api/studio/start', 'POST', JSON.stringify({
       music, subgenre: styleSelect.value || null, length: `${lengthSelect.value.trim()}m`,
-      request_id: `${requestId}-${music}`, use_brief: useBrief }), 'application/json'),
-    { confirm: () => `Start a new ${lengthSelect.value}-minute video, style: ${styleSelect.selectedOptions[0].textContent}, song prompts for ${label}?`,
+      request_id: `${requestId}-${music}`, use_brief: useBrief,
+      theme: themeInput.value.trim() || null }), 'application/json'),
+    { confirm: () => `Start a new ${lengthSelect.value}-minute video, style: ${styleSelect.selectedOptions[0].textContent}${themeInput.value.trim() ? `, theme: ${themeInput.value.trim()}` : ''}, song prompts for ${label}?`,
       busy: 'Asking P2 for the next video and starting it...' });
   return h('section', { class: 'step' },
     h('h2', {}, 'Start a new video'),
     h('div', { class: 'row-actions' }, h('strong', {}, 'Style'), styleSelect, h('strong', {}, 'Length'), lengthSelect, ' minutes'),
+    h('div', { class: 'row-actions' }, h('strong', {}, 'Theme'), themeInput,
+      h('span', { class: 'muted' }, 'Claude gives the songs, pictures and titles this feel.')),
     advice,
     preview,
     h('p', { class: 'muted' }, recent.length ? `Last videos, newest first: ${recent.join(', ')}` : 'No earlier videos yet.'),
@@ -1178,7 +1187,7 @@ function projectPage(p) {
     h('p', {}, h('a', { href: '#studio' }, '← All projects')),
     h('div', { class: 'step-head' },
       h('h2', {}, `#${p.number} ${p.title || '(no title yet)'}`), statusBadge(p)),
-    h('p', { class: 'muted' }, `${p.style_label || 'style unknown'} · ${lengthLabel(p.length)}${p.visual_world ? ` · ${p.visual_world.replaceAll('_', ' ')}` : ''} · started ${when(p.started)}`),
+    h('p', { class: 'muted' }, `${p.style_label || 'style unknown'} · ${lengthLabel(p.length)}${p.visual_world ? ` · ${p.visual_world.replaceAll('_', ' ')}` : ''}${p.theme ? ` · theme: ${p.theme}` : ''} · started ${when(p.started)}`),
     h('p', { class: 'project-label' }, p.label),
     p.finished ? null : h('div', { class: 'row-actions' }, actionButton('Cancel this project', 'btn-danger', () => postJson(`/api/studio/projects/${p.number}/cancel`, { reason: '' }),
       { confirm: `Cancel project #${p.number}? It stops for good: nothing more is made or uploaded.`, busy: 'Cancelling...' })));
