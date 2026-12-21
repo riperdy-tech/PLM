@@ -1056,6 +1056,9 @@ function songsSection(p) {
   } else if (notes.length && notes[0].reason) {
     card.append(h('p', { class: 'muted' }, `Template prompts kept (Claude: ${notes[0].reason}).`));
   }
+  if (sheets.some((s) => s.source === 'Suno')) {
+    card.append(h('p', { class: 'muted' }, 'Suno v6 settings: Weirdness 30%, Style Influence 60%, Variety OFF. Turn Instrumental OFF when pasting bracket-only Lyrics (vocals stay in Exclude).'));
+  }
   if (p.songs.waiting) card.append(playlistUpload(p, all));
   if (p.songs.waiting && missing) card.append(batchUpload(p, all));
   let n = 0;

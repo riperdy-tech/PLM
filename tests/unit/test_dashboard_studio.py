@@ -861,18 +861,35 @@ def test_the_start_cards_recent_styles_come_from_channel_memory() -> None:
 
 
 def test_a_suno_song_splits_into_its_styles_and_exclude_boxes() -> None:
-    """Suno's page has separate Styles and Exclude styles boxes; each gets its own text."""
+    """Suno's page has separate Styles, Exclude styles, and bracket-only Lyrics boxes."""
     block = ("1 ---\nSave as: trk_a-b.wav\nInstrumental: yes\n"
              "Length: about 210 seconds (any length the track accepts is fine)\n"
              "Styles (24 characters; paste all of it into Styles):\n"
              "focus_electronic, 94 BPM\n"
-             "Exclude styles: low quality, noise\n")
+             "Exclude styles: low quality, noise\n"
+             "Lyrics (bracket-only structure; paste into Lyrics):\n"
+             "[Intro: airy synth pad]\n"
+             "[Verse: soft groove enters]\n"
+             "[Bridge: warm chord shift]\n"
+             "[Outro: fade out]\n")
     info, fields = song_fields(block)
     assert fields == [{"label": "Title", "text": "trk_a-b"},
                       {"label": "Styles", "text": "focus_electronic, 94 BPM"},
-                      {"label": "Exclude styles", "text": "low quality, noise"}]
+                      {"label": "Exclude styles", "text": "low quality, noise"},
+                      {"label": "Lyrics",
+                       "text": "[Intro: airy synth pad]\n[Verse: soft groove enters]\n"
+                               "[Bridge: warm chord shift]\n[Outro: fade out]"}]
     assert info == ["1 ---", "Save as: trk_a-b.wav", "Instrumental: yes",
                     "Length: about 210 seconds (any length the track accepts is fine)"]
+
+
+def test_vocal_lyrics_save_note_is_not_mistaken_for_bracket_lyrics() -> None:
+    block = ("Save as: trk_v-1.wav\n"
+             "Lyrics:  save the lyrics as sung in trk_v-1.lyrics.txt\n"
+             "Instrumental: no\n")
+    info, fields = song_fields(block)
+    assert fields == [{"label": "Title", "text": "trk_v-1"}]
+    assert "Lyrics:  save the lyrics as sung in trk_v-1.lyrics.txt" in info
 
 
 def test_a_flow_music_song_has_one_prompt_box() -> None:

@@ -286,17 +286,20 @@ _EXPECTED: Final = re.compile(r"^Length: about (\d+) seconds", re.MULTILINE)
 # text on the next line, and "Exclude styles: ..." on one line.
 _FIELD_HEAD: Final = re.compile(r"^(Styles|Prompt) \(\d+ characters;[^)]*\):$")
 _EXCLUDE: Final = re.compile(r"^Exclude styles: (.+)$")
+_LYRICS_HEAD: Final = re.compile(r"^Lyrics(?:\s*\([^)]*\))?:$")
 
 
 def song_fields(block: str) -> tuple[list[str], list[dict[str, str]]]:
     """A song block split into its information lines and the texts the owner pastes into
-    the tool's separate boxes (Suno's Styles and Exclude styles, Flow Music's Prompt)."""
+    the tool's separate boxes (Suno's Styles, Exclude styles and bracket-only Lyrics;
+    Flow Music's Prompt)."""
     info: list[str] = []
     fields: list[dict[str, str]] = []
     lines = block.splitlines()
     i = 0
     while i < len(lines):
         head, exclude = _FIELD_HEAD.match(lines[i]), _EXCLUDE.match(lines[i])
+        lyrics_head = _LYRICS_HEAD.match(lines[i])
         save_as = _SAVE_AS.match(lines[i])
         if save_as:  # the title is the file name without .wav; the line stays for saving
             fields.insert(0, {"label": "Title", "text": save_as.group(1)})
@@ -304,6 +307,20 @@ def song_fields(block: str) -> tuple[list[str], list[dict[str, str]]]:
             fields.append({"label": head.group(1), "text": lines[i + 1]})
             i += 2
             continue
+        if lyrics_head:
+            bracket_lines: list[str] = []
+            j = i + 1
+            while j < len(lines):
+                stripped = lines[j].strip()
+                if stripped.startswith("[") and stripped.endswith("]"):
+                    bracket_lines.append(stripped)
+                    j += 1
+                else:
+                    break
+            if bracket_lines:
+                fields.append({"label": "Lyrics", "text": "\n".join(bracket_lines)})
+                i = j
+                continue
         if exclude:
             fields.append({"label": "Exclude styles", "text": exclude.group(1)})
         elif lines[i].strip():

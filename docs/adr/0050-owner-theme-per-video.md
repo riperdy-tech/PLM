@@ -68,3 +68,43 @@ The owner had Gemini review #24's prompts. These points are now checked in code
     `top`;
   * the festive cue must read at phone size (a small lit tree, not only a wreath);
   * phrases prefer a broad use word (FOCUS, WORK, STUDY).
+
+## Amendment 2 (2026-12-21): Christmas-first pivot, warm holiday thumbnails, and Suno v6 bracket-only Lyrics
+
+After testing Project #24's first revised song prompt in Suno v6, the owner reported
+two concrete findings:
+
+1. The "subtle festive" prompt sounded ~99% original / ~1% bells — not unmistakably
+   Christmas. The owner pivoted: **Christmas/holiday is the primary base ingredient,
+   cooked in our futuristic, sleek, chill electronic style** (not a 1% garnish).
+2. Clips around 2:30 sounded repetitive with empty Lyrics. Testing sliders found
+   **Weirdness 30%, Style Influence 60%, Variety OFF** with a **tailored bracket-only
+   Lyrics structure** (zero spoken words; vocals stay in Exclude) gave the best result.
+3. Thumbnails should be **warm, unmistakably Christmasy** — never cold or dark.
+
+Changes enacted at the engine level:
+
+* **P4 (`suno_manual.py`):**
+  * `suno_lyrics(request)` builds a tailored 6-line bracket-only section structure
+    (`[Intro: ...]`, `[Verse: ...]`, `[Chorus: ...]`, `[Bridge: ...]`, `[Verse: ...]`,
+    `[Outro: ...]`) for every instrumental Suno song (free-time with no drum words on
+    drumless songs).
+  * Sheet header now states: Suno Advanced mode (Weirdness 30%, Style Influence 60%,
+    Variety OFF), turn Instrumental OFF, paste bracket-only Lyrics into Lyrics.
+* **Studio (`studio.py`, `live.js`):**
+  * `song_fields` parses multi-line bracket-only `Lyrics` blocks into their own field
+    with a `Copy Lyrics` button.
+  * Songs section shows the Suno v6 slider hint when a sheet targets Suno.
+* **Director (`director.py`):**
+  * `THEME_EXCLUDES` is now `("loud brass", "cheesy pop")` (dropped `"christmas carol",
+    "jingle"` so Suno v6 does not suppress warm holiday chord progressions).
+  * `SEASONAL_SOUNDS` now includes warm holiday keys (`rhodes`, `piano`, `vibraphone`,
+    `harp`, `organ`) alongside bells (`celesta`, `celeste`, `glockenspiel`, `music box`).
+  * `styles_problem` under a winter/Christmas theme requires a theme word in the first
+    120 characters and 1 to 2 bell sounds per song.
+  * `lyrics_problem` enforces 4–8 strictly `[...]` lines, at least 3 distinct section
+    names, no vocals, no synth chops, no URLs/artists, and no drum/percussion/bell-percussion
+    words on drumless songs.
+  * `WINTER_SCENE`, `ART_SYSTEM`, and `theme_problem` require both a prominent warm
+    Christmas cue (lit decorated tree, string lights, garland, ornaments, or fireplace)
+    and warm/golden/amber/cozy lighting — cold or dark holiday scenes are refused.

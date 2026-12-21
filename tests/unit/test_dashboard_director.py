@@ -29,6 +29,7 @@ from plm_platform.dashboard.director import (
     director_from_env,
     exclude_problem,
     exclude_text,
+    lyrics_problem,
     parse_cli_output,
     seasonal_sounds,
     styles_problem,
@@ -140,25 +141,33 @@ def test_a_template_phrase_with_dark_in_it_may_be_kept_word_for_word() -> None:
     assert "dark" in str(styles_problem(kept, FACTS))  # no template: refused as before
 
 
-def test_a_winter_theme_lets_a_song_add_one_soft_bell_sound() -> None:
-    """Owner 2026-12-21: "subtle festive" for a Christmas / year-end video: the deep-focus
-    sound stays, and a song may add one seasonal colour none of the templates has."""
+def test_a_winter_theme_puts_christmas_first_with_warm_keys_and_bells() -> None:
+    """Owner 2026-12-21 pivot: Christmas-first base cooked in our futuristic chill style:
+    theme tag in the first 120 chars, 1 to 2 bell sounds, warm holiday keys allowed."""
     templates = ["deep chillstep, calm, warm pads, round sub bass, instrumental"]
-    bells = "deep chillstep, calm, warm pads, distant celesta shimmer, instrumental"
+    bells = "christmas ambient electronic, calm, warm pads, celesta, felt piano, instrumental"
     seasonal = seasonal_sounds("Christmas / year-end")
     assert seasonal and seasonal_sounds("winter evening") == seasonal
     assert seasonal_sounds("") == () and seasonal_sounds("rainy city") == ()
     assert styles_problem(bells, FACTS, templates=templates, seasonal=seasonal) is None
-    assert "celesta" in str(styles_problem(bells, FACTS, templates=templates))  # no theme
-    two = "deep chillstep, warm pads, celesta, soft glockenspiel, instrumental"
-    assert "one seasonal" in str(styles_problem(two, FACTS, templates=templates,
-                                                seasonal=seasonal))
-    plain = "deep chillstep, calm, warm pads, frosted reverb tails, instrumental"
+    assert "celesta" in str(styles_problem(
+        "deep chillstep, calm, warm pads, distant celesta shimmer, instrumental",
+        FACTS, templates=templates))  # no theme
+    two = "christmas chill, warm pads, celesta, soft glockenspiel, felt piano, instrumental"
+    assert styles_problem(two, FACTS, templates=templates, seasonal=seasonal) is None
+    three = ("christmas chill, warm pads, celesta, glockenspiel, sleigh bells, "
+             "instrumental")
+    assert "3 bell sounds" in str(styles_problem(three, FACTS, templates=templates,
+                                                 seasonal=seasonal))
+    buried = "deep chillstep, calm, warm pads, celesta, instrumental"
+    assert "first 120" in str(styles_problem(buried, FACTS, templates=templates,
+                                             seasonal=seasonal))
+    plain = "christmas chillstep, calm, warm pads, instrumental"
     assert "seasonal sound" in str(styles_problem(plain, FACTS, templates=templates,
                                                    seasonal=seasonal))
-    sleigh = "deep chillstep, calm, warm pads, faint sleigh-bell shimmer, instrumental"
+    sleigh = "christmas chillstep, calm, warm pads, faint sleigh-bell shimmer, instrumental"
     assert styles_problem(sleigh, FACTS, templates=templates, seasonal=seasonal) is None
-    trumpet = "deep chillstep, warm pads, soft trumpet, instrumental"
+    trumpet = "christmas chillstep, warm pads, celesta, soft trumpet, instrumental"
     assert "trumpet" in str(styles_problem(trumpet, FACTS, templates=templates,
                                            seasonal=seasonal))
 
@@ -168,8 +177,8 @@ def test_the_song_request_carries_the_owners_theme(tmp_path: Path) -> None:
     studio, music = _wired(tmp_path, runner)
     studio.director.remember_run_theme("wf_1", "Christmas / year-end")
     stems = [s.stem for s in waiting_songs([music], ["trk_1"])]
-    festive = GOOD.replace("soft analog pluck", "soft analog pluck, faint music box")
-    runner.answer = _answer(stems, [festive, GOOD])
+    festive = f"christmas {GOOD}".replace("soft analog pluck", "soft analog pluck, music box")
+    runner.answer = _answer(stems, [festive, f"christmas {GOOD}"])
     studio.projects()
     (call,) = runner.calls
     assert "Christmas / year-end" in call["prompt"] and "OWNER THEME" in call["system"]
@@ -179,9 +188,8 @@ def test_the_song_request_carries_the_owners_theme(tmp_path: Path) -> None:
 
 
 def test_gemini_review_of_project_24s_songs_is_kept_in_code() -> None:
-    """Gemini's review of project #24 (2026-12-21): chops turn into voices, sleigh bells
-    are percussion, two bells crowd the pad, a music box in a major key is a lullaby, and
-    Suno does not hear light words."""
+    """Chops turn into voices, sleigh bells are percussion on drumless songs, >2 bells
+    crowd the pad, a music box in a major key is a lullaby, and Suno ignores light words."""
     seasonal = seasonal_sounds("Christmas, year end")
     minor = FACTS
     major = Facts(bpm=84, key="F major", moods=("focused", "calm"), seconds=180,
@@ -192,29 +200,30 @@ def test_gemini_review_of_project_24s_songs_is_kept_in_code() -> None:
     def problem(text: str, facts: Facts = minor, **kw: Any) -> str:
         return str(styles_problem(text, facts, templates=templates, seasonal=seasonal, **kw))
 
-    ok = "deep future garage, calm, warm pads, faint celesta, instrumental"
+    ok = "christmas future garage, calm, warm pads, faint celesta, instrumental"
     assert styles_problem(ok, minor, templates=templates, seasonal=seasonal) is None
-    assert "chops" in problem("deep future garage, calm, faint celesta, soft pitched synth "
-                              "chops, instrumental")
-    assert "percussion" in problem("deep future garage, calm, faint sleigh-bell shimmer, "
+    assert "chops" in problem("christmas future garage, calm, faint celesta, soft pitched "
+                              "synth chops, instrumental")
+    assert "percussion" in problem("christmas future garage, calm, faint sleigh-bell shimmer, "
                                    "warm pads, instrumental", drumless=True)
-    assert styles_problem("deep future garage, calm, faint sleigh bells, warm pads, "
+    assert styles_problem("christmas future garage, calm, faint sleigh bells, warm pads, "
                           "instrumental", minor, templates=templates, seasonal=seasonal) is None
-    assert "two bell" in problem("deep future garage, calm, filtered pad with a "
-                                 "music-box chime, instrumental")
-    assert "two bell" in problem("deep future garage, calm, faint celesta, soft bell "
-                                 "synth, instrumental")
-    assert styles_problem("deep future garage, calm, soft bell synth, warm pads, "
+    assert styles_problem("christmas future garage, calm, filtered pad with a "
+                          "music-box chime, instrumental", minor, templates=templates,
+                          seasonal=seasonal) is None  # 2 bells allowed now
+    assert "3 bell sounds" in problem("christmas future garage, calm, celesta, glockenspiel, "
+                                      "soft bell synth, instrumental")
+    assert styles_problem("christmas future garage, calm, soft bell synth, warm pads, "
                           "instrumental", minor, templates=templates,
                           seasonal=seasonal) is None  # the template's bell is the one
-    assert "lullaby" in problem("deep future garage, calm, faint music box, warm pads, "
+    assert "lullaby" in problem("christmas future garage, calm, faint music box, warm pads, "
                                 "instrumental", major)
-    assert "music box" not in problem("deep future garage, calm, faint music box, warm "
+    assert "music box" not in problem("christmas future garage, calm, faint music box, warm "
                                       "pads, instrumental")
     for light in ("glowing", "frosted", "candlelit", "frost-lit"):
-        assert repr(light) in problem(f"deep future garage, calm, faint celesta, {light} "
+        assert repr(light) in problem(f"christmas future garage, calm, faint celesta, {light} "
                                       "pad, instrumental"), light
-    assert styles_problem("deep future garage, calm, faint celesta, soft amber tape hiss, "
+    assert styles_problem("christmas future garage, calm, faint celesta, soft amber tape hiss, "
                           "instrumental", minor, templates=templates,
                           seasonal=seasonal) is None  # the template's own word
 
@@ -233,14 +242,34 @@ def test_claude_never_sees_synth_chops_in_a_template(tmp_path: Path) -> None:
     assert "chops" not in sent and "soft filtered synth stabs" in sent
 
 
-def test_a_winter_theme_adds_carol_and_jingle_to_exclude() -> None:
+def test_a_winter_theme_adds_loud_brass_and_cheesy_pop_to_exclude() -> None:
     from plm_platform.dashboard.director import THEME_EXCLUDES
 
     assert exclude_text("harsh lead synth", "vocals, singing, choir", THEME_EXCLUDES) == (
-        "vocals, singing, choir, christmas carol, jingle, harsh lead synth")
+        "vocals, singing, choir, loud brass, cheesy pop, harsh lead synth")
     assert exclude_text("a", "vocals, singing, choir, drums, percussion",
                         THEME_EXCLUDES) == (
-        "vocals, singing, choir, drums, percussion, christmas carol")
+        "vocals, singing, choir, drums, percussion, loud brass")
+
+
+def test_lyrics_problem_enforces_bracket_only_evolving_structure() -> None:
+    good_lyrics = (
+        "[Intro: airy synth pad, faint celesta]\n"
+        "[Verse: warm chords, soft sub bass, light groove]\n"
+        "[Chorus: fuller analog pad layers, steady pulse]\n"
+        "[Bridge: stripped-back pads, chord shift, shimmering bell]\n"
+        "[Outro: warm pad fade out]"
+    )
+    assert lyrics_problem(good_lyrics) is None
+    assert "not bracket-only" in str(lyrics_problem(good_lyrics + "\nsilent night"))
+    assert "only 2 line" in str(lyrics_problem("[Intro: pad]\n[Outro: fade]"))
+    assert "distinct section" in str(lyrics_problem(
+        "[Loop: a]\n[Loop: b]\n[Loop: c]\n[Loop: d]"))
+    assert "vocal" in str(lyrics_problem(good_lyrics.replace("airy synth pad", "choir pad")))
+    assert "chops" in str(lyrics_problem(good_lyrics.replace("airy synth pad", "synth chops")))
+    assert "song without drums" in str(lyrics_problem(
+        "[Intro: airy synth pad]\n[Verse: soft sleigh bells]\n"
+        "[Bridge: chord shift]\n[Outro: fade]", drumless=True))
 
 
 def test_claudes_exclude_starts_with_the_vocal_items() -> None:
@@ -299,7 +328,15 @@ def _director(tmp_path: Path, runner: Any) -> Director:
 
 def _answer(stems: list[str], texts: list[str] | None = None) -> dict[str, Any]:
     texts = texts or [GOOD, GOOD.replace("soft analog pluck", "glassy fm bells")]
-    return {"songs": [{"stem": s, "styles": t, "exclude": "vocals, harsh hi-hats"}
+    lyrics = (
+        "[Intro: airy synth pad, soft space]\n"
+        "[Verse: warm chords, soft sub bass, steady groove]\n"
+        "[Chorus: fuller warm synth layers, subtle texture lift]\n"
+        "[Bridge: stripped-back floating pad, chord shift]\n"
+        "[Outro: warm pad fade out]"
+    )
+    return {"songs": [{"stem": s, "styles": t, "exclude": "vocals, harsh hi-hats",
+                       "lyrics": lyrics}
                       for s, t in zip(stems, texts, strict=True)],
             "review": "Song 1 leads with piano, song 2 with marimba; both away from the "
                       "last video's pads."}
@@ -719,19 +756,22 @@ def test_the_picture_request_carries_the_owners_theme(tmp_path: Path) -> None:
 
 def test_a_picture_that_does_not_show_the_theme_keeps_a_themed_template(
         tmp_path: Path) -> None:
-    """Owner 2026-12-21: "make sure the images are also reflecting theme"."""
+    """Owner 2026-12-21: unmistakably warm Christmasy, never cold or dark."""
     from plm_platform.dashboard.director import WINTER_SCENE
 
     answer = _art_answer()
-    answer["pictures"][0]["scene"] += ", a small decorated tree by the window"
+    answer["pictures"][0]["scene"] += ", a warmly lit decorated Christmas tree by the window"
+    answer["pictures"][1]["scene"] = ("Photorealistic wide view from a cold dark blue room "
+                                      "with a pine tree outside in icy twilight")
     studio, art = _art_wired(tmp_path, FakeRunner(answer))
     studio.director.remember_run_theme("wf_1", "Christmas / year-end")
     studio.projects()
     job = json.loads((art / PKG / "job.json").read_text(encoding="utf-8"))
     a, b, c = job["variants"]
     assert a["written_by"] == "claude" and WINTER_SCENE not in a["prompt"]
+    assert b["written_by"] == "template" and "cold or dark" in b["director_refused"]
+    assert c["written_by"] == "template" and "the theme" in c["director_refused"]
     for kept in (b, c):
-        assert kept["written_by"] == "template" and "the theme" in kept["director_refused"]
         assert kept["prompt"].endswith(WINTER_SCENE)
     assert (art / PKG / "PROMPTS.md").read_text(encoding="utf-8").count(WINTER_SCENE) == 2
 

@@ -72,6 +72,7 @@ __all__ = [
     "load_manual_settings",
     "load_suno_manual_settings",
     "song_problem",
+    "suno_lyrics",
     "wav_facts",
 ]
 
@@ -299,6 +300,55 @@ def suno_styles(request: GenerationRequest) -> str:
 def is_drumless(request: GenerationRequest) -> bool:
     """Whether P3 made the song without drums (its groove says "no drums")."""
     return re.search(rf"\bgroove: {_DRUMLESS}\b", request.prompt, re.IGNORECASE) is not None
+
+
+def suno_lyrics(request: GenerationRequest) -> str | None:
+    """Tailored bracket-only section cues for Suno v6's Lyrics box (empty for vocals).
+
+    Suno v6 clips around 2:30 loop repetitively when Lyrics is empty. Putting only
+    bracketed section cues (no spoken words; vocals stay excluded) gives Suno a real
+    arrangement arc — especially a chord/texture shift in ``[Bridge: ...]``.
+    """
+    if request.vocal_mode != "instrumental":
+        return None
+    values: dict[str, str] = {}
+    for sentence in (s.strip().rstrip(".").strip() for s in request.prompt.split(". ")):
+        label, sep, value = sentence.partition(": ")
+        if sep and label.lower() in _STYLE_LABELS:
+            values[label.lower()] = value.replace("_", " ")
+    drumless = is_drumless(request)
+    palette = values.get("instrument palette", "")
+    lead = values.get("foreground lead")
+    parts = _instruments(palette, lead)
+    if drumless:
+        parts = [p for p in parts if not _DRUM_PARTS.search(p)]
+    drums = [p for p in parts if _DRUM_PARTS.search(p)]
+    bass = [p for p in parts if p not in drums and "bass" in p]
+    rest = [p for p in parts if p not in drums and p not in bass]
+    bed = rest[0] if rest else "warm analog synth pad"
+    color = rest[1] if len(rest) > 1 else (rest[0] if rest else "airy synth shimmer")
+    low = bass[0] if bass else "soft sub bass"
+    groove = values.get("groove", "steady relaxed groove").split(",")[0].strip()
+    if drumless:
+        lines = [
+            f"[Intro: airy {bed}, gentle space]",
+            f"[Verse: {color} enters softly over {low}, calm free-time flow]",
+            f"[Chorus: fuller warm {bed} layers, subtle harmonic swell, {low}]",
+            f"[Bridge: stripped-back floating {bed}, chord shift, delicate {color}]",
+            f"[Verse: warm {color} and {low} return with fresh phrasing]",
+            f"[Outro: gentle {bed} and {color} fade out]",
+        ]
+    else:
+        drum_cue = drums[0] if drums else f"soft {groove} drums"
+        lines = [
+            f"[Intro: airy {bed}, faint {color}, no rhythm yet]",
+            f"[Verse: {drum_cue} and {low} enter, relaxed {groove}, {color}]",
+            f"[Chorus: fuller warm {bed} layers, richer chords, steady {drum_cue}]",
+            f"[Bridge: stripped-back floating {bed}, chord shift, light {color}]",
+            f"[Verse: {drum_cue} and {low} return with subtle texture shift]",
+            f"[Outro: rhythm eases away, warm {bed} fades out]",
+        ]
+    return "\n".join(lines)
 
 
 def suno_exclude(request: GenerationRequest) -> str:
@@ -682,9 +732,11 @@ class SunoManualAdapter:
         model = self._settings.model_version or f"(not declared: set {self.model_version_var})"
         return [
             f"PLM songs to make on suno.com for track {track_spec_id}",
-            f"Suno Advanced mode, model {model}. Leave Lyrics empty. Paste the Styles text",
-            "into Styles and the Exclude styles into Exclude. Pick the better of Suno's two",
-            "clips, download it as WAV and save it in this folder under the name given.",
+            (f"Suno Advanced mode, model {model} (Weirdness 30%, Style Influence 60%, "
+             "Variety OFF)."),
+            "Turn Instrumental OFF and paste the bracket-only Lyrics structure into Lyrics,",
+            "Styles into Styles, and Exclude styles into Exclude. Pick the better of Suno's",
+            "two clips, download it as WAV and save it in this folder under the name given.",
         ]
 
     def _prompt_lines(self, request: GenerationRequest) -> list[str]:
@@ -696,10 +748,13 @@ class SunoManualAdapter:
             warning = [(f"Warning: Suno takes at most {STYLES_LIMIT} characters of Styles, "
                        f"so this end was left out: {styles[len(kept):].lstrip(', ')}")]
             styles = kept
+        lyrics = suno_lyrics(request)
         return [
             f"Styles ({len(styles)} characters; paste all of it into Styles):",
             styles,
             *([f"Exclude styles: {exclude}"] if (exclude := suno_exclude(request)) else []),
+            *(["Lyrics (bracket-only structure; paste into Lyrics):", *lyrics.splitlines()]
+              if lyrics else []),
             *warning,
         ]
 

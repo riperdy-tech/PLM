@@ -399,6 +399,52 @@ def test_a_focus_sub_style_opens_with_its_own_genre_and_drumless_songs_exclude_d
     assert suno_exclude(request) == "vocals, singing, choir, drums, percussion, catchy hook"
 
 
+def test_suno_lyrics_builds_tailored_bracket_structure_for_instrumentals() -> None:
+    from music_factory.domain.models import GenerationRequest
+    from music_factory.providers.suno_manual import suno_lyrics
+
+    with_drums = GenerationRequest(
+        track_spec_id="trk", experiment_id="exp", vocal_mode="instrumental",
+        prompt="mood: focused. instrument palette: soft_garage_drums, warm_sub_bass, "
+               "airy_synth_pad, celesta. groove: soft shuffled pulse. 90 BPM.")
+    lyrics = suno_lyrics(with_drums)
+    assert lyrics is not None
+    lines = lyrics.splitlines()
+    assert len(lines) == 6
+    assert all(ln.startswith("[") and ln.endswith("]") for ln in lines)
+    assert "[Bridge:" in lyrics and "soft garage drums" in lyrics
+
+    drumless = GenerationRequest(
+        track_spec_id="trk", experiment_id="exp", vocal_mode="instrumental",
+        prompt="mood: calm. instrument palette: warm_sub_bass, felt_piano, soft_pad. "
+               "groove: no drums, free-time interlude. 82 BPM.")
+    dl_lyrics = suno_lyrics(drumless)
+    assert dl_lyrics is not None
+    assert "drum" not in dl_lyrics.lower() and "free-time" in dl_lyrics.lower()
+
+    vocal = GenerationRequest(
+        track_spec_id="trk", experiment_id="exp", vocal_mode="vocal",
+        prompt="mood: calm. 88 BPM.")
+    assert suno_lyrics(vocal) is None
+
+
+def test_suno_sheet_header_includes_sliders_and_lyrics_block(tmp_path: Path) -> None:
+    from music_factory.domain.models import GenerationRequest
+    from music_factory.providers.suno_manual import SunoManualAdapter, SunoManualSettings
+
+    adapter = SunoManualAdapter(SunoManualSettings(inbox=tmp_path, model_version="v6"))
+    req = GenerationRequest(
+        track_spec_id="trk_l", experiment_id="exp", variant_code="v1",
+        vocal_mode="instrumental", duration_seconds=180,
+        prompt="mood: calm. instrument palette: warm_sub_bass, soft_pad. 86 BPM.")
+    adapter.awaiting_audio([req])
+    sheet = (tmp_path / "trk_l.prompts.txt").read_text(encoding="utf-8")
+    assert "Weirdness 30%, Style Influence 60%, Variety OFF" in sheet
+    assert "Turn Instrumental OFF" in sheet
+    assert "Lyrics (bracket-only structure; paste into Lyrics):" in sheet
+    assert "[Intro:" in sheet and "[Bridge:" in sheet and "[Outro:" in sheet
+
+
 def test_a_value_that_already_names_its_kind_is_not_doubled() -> None:
     from music_factory.domain.models import GenerationRequest
     from music_factory.providers.suno_manual import suno_styles

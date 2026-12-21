@@ -93,6 +93,7 @@ __all__ = [
     "director_from_env",
     "exclude_problem",
     "latest_reflection",
+    "lyrics_problem",
     "parse_cli_output",
     "recent_art",
     "recorded_prompts",
@@ -120,7 +121,7 @@ TRANSIENT: Final = frozenset({"timeout", "claude_error", "claude_not_installed",
 """Fallback reasons that may pass (a slow answer, a usage limit, the CLI missing for a
 while, the daily cap): the record stays open and is asked again later. A refused or
 nonsense answer is not transient: its record is closed with the template."""
-TIMEOUT_SECONDS: Final = 180.0
+TIMEOUT_SECONDS: Final = 360.0
 RETRY_SUGGESTION_SECONDS: Final = 1800.0
 """A failed style suggestion is asked again after half an hour at the earliest."""
 MOODS: Final = ("focused", "calm", "dreamy", "hopeful", "uplifting")
@@ -317,15 +318,14 @@ def instruments_named(text: str) -> set[str]:
     return {found.group(1).lower() for found in _NOVELTY_WORD.finditer(text)}
 
 
-SEASONAL_SOUNDS: Final = ("celesta", "celeste", "glockenspiel", "music box")
-"""The soft bell sounds a winter or Christmas theme lets a song add, one per song (owner
-2026-12-21: "subtle festive": the deep-focus sound stays, one seasonal colour per song)."""
+SEASONAL_SOUNDS: Final = ("celesta", "celeste", "glockenspiel", "music box",
+                           "rhodes", "piano", "vibraphone", "harp", "organ")
+"""Warm holiday keys and bell sounds a winter or Christmas theme lets a song add (owner
+2026-12-21 pivot: Christmas-first base cooked in our futuristic chill electronic style)."""
 _SEASONAL_SOUND: Final = re.compile(
     r"\b(?:celesta|celeste|glockenspiel|music[\s-]?box(?:es)?|sleigh[\s-]?bells?|"
     r"chimes?|bell\s+synth)\b", re.IGNORECASE)
-"""What counts as the song's seasonal sound (a sleigh-bell shimmer, a chime, or a
-template's own bell synth too); a song has exactly one (Gemini review 2026-12-21: two
-bell timbres, "music-box chime" or celesta with a bell synth, crowd the pad)."""
+"""What counts as a song's bell sound (1 to 2 allowed for a winter/Christmas theme)."""
 _PERCUSSIVE_BELL: Final = re.compile(r"\b(?:sleigh[\s-]?bells?|jingle\w*|chimes?)\b",
                                      re.IGNORECASE)
 """Bells Suno hears as percussion: not in a song that excludes drums and percussion."""
@@ -338,9 +338,9 @@ _VISUAL_WORD: Final = re.compile(
     r"starlit|neon|amber)\b", re.IGNORECASE)
 """Light and picture words: Suno answers to sound words, not lighting (Gemini review
 2026-12-21: "glowing production", "frosted reverb tails", "candlelit street ambience")."""
-THEME_EXCLUDES: Final = ("christmas carol", "jingle")
+THEME_EXCLUDES: Final = ("loud brass", "cheesy pop")
 """Exclude items a winter, Christmas or year-end theme adds after the vocal (and drum)
-items, so a bell does not turn the song into a carol (Gemini review 2026-12-21)."""
+items, keeping warm holiday chords while blocking loud brass bands and cheesy pop."""
 _WINTER_THEME: Final = re.compile(
     r"christmas|xmas|holiday|festive|winter|snow|year[\s-]?end|new\s+year", re.IGNORECASE)
 
@@ -351,13 +351,18 @@ def seasonal_sounds(theme: str) -> tuple[str, ...]:
 
 
 WINTER_SCENE: Final = (
-    "Winter holiday season: snow falling outside, warm string lights and a small "
-    "decorated tree or a wreath in the scene, cozy and festive but uncluttered.")
+    "Warm Christmas holiday atmosphere: a prominently lit decorated Christmas tree with "
+    "golden ornaments and warm glowing string lights, festive garland filling the room "
+    "with rich amber warmth, soft snow gently falling outside, bright, cozy and "
+    "uncluttered.")
 """What a winter, Christmas or year-end theme adds to a template picture prompt (owner
-2026-12-21: festive cues in all three pictures)."""
-_FESTIVE: Final = re.compile(
-    r"\b(?:snow\w*|string lights|fairy lights|christmas|tree|wreath|garland|ornaments?|"
-    r"festive|holiday|lanterns?)\b", re.IGNORECASE)
+2026-12-21: unmistakably warm Christmasy, never cold or dark)."""
+_CHRISTMAS_CUE: Final = re.compile(
+    r"\b(?:christmas|ornaments?|garland|fireplace|hearth|string lights|fairy lights|"
+    r"festive|holiday|decorated tree|wreath|pine tree|fir tree)\b", re.IGNORECASE)
+_WARM_LIGHT: Final = re.compile(
+    r"\b(?:warm\w*|gold\w*|amber|cozy|fire\w*|hearth|glow\w*|twinkl\w*|candle\w*)\b",
+    re.IGNORECASE)
 
 
 def theme_scene(theme: str) -> str:
@@ -370,10 +375,15 @@ def theme_scene(theme: str) -> str:
 
 
 def theme_problem(scene: str, theme: str) -> str | None:
-    """Why Claude's scene does not show a winter, Christmas or year-end theme, or ``None``
-    (owner 2026-12-21: "make sure the images are also reflecting theme")."""
-    if seasonal_sounds(theme) and not _FESTIVE.search(scene):
-        return "does not show the theme (no snow, string lights, tree or wreath)"
+    """Why Claude's scene does not show a warm winter, Christmas or year-end theme, or
+    ``None`` (owner 2026-12-21: unmistakable warm Christmasy, not cold or dark)."""
+    if not seasonal_sounds(theme):
+        return None
+    if not _CHRISTMAS_CUE.search(scene):
+        return ("does not show the theme (needs a lit Christmas tree, string lights, "
+                "garland, ornaments, or fireplace)")
+    if not _WARM_LIGHT.search(scene):
+        return "reads cold or dark (needs warm, golden, amber, or cozy holiday lighting)"
     return None
 
 
@@ -465,17 +475,16 @@ def styles_problem(text: str, facts: Facts, *, box: str = "Styles",
         if foreign:
             return (f"names {foreign[0]!r}, an instrument none of this video's songs has "
                     "(stay with the sub-style's instruments)")
-        festive = sorted(added & set(seasonal))
-        if len(festive) > 1:
-            return (f"names {festive[0]!r} and {festive[1]!r}: at most one seasonal sound "
-                    "per song")
     if seasonal:
+        if not _WINTER_THEME.search(text[:120]):
+            return ("does not open with the theme (put Christmas/holiday/winter in the "
+                    "first 120 characters so the theme is the base ingredient)")
         sounds = [m.group(0).lower() for m in _SEASONAL_SOUND.finditer(text)]
         if not sounds:  # owner 2026-12-21: every song
-            return ("has no soft seasonal sound (the theme asks for one in every song: "
-                    "celesta, glockenspiel, music box or sleigh bells)")
-        if len(sounds) > 1:
-            return f"has two bell sounds ({sounds[0]!r} and {sounds[1]!r}): keep one"
+            return ("has no soft seasonal sound (the theme asks for 1 or 2 bell sounds "
+                    "in every song: celesta, glockenspiel, music box or sleigh bells)")
+        if len(sounds) > 2:
+            return f"has {len(sounds)} bell sounds ({', '.join(sounds)}): keep at most 2"
         bell = _PERCUSSIVE_BELL.search(text) if drumless else None
         if bell:
             return (f"names {bell.group(0)!r} in a song without drums: Suno hears it as "
@@ -560,6 +569,60 @@ def exclude_problem(text: str) -> str | None:
     return None if problem is None else f"Exclude {problem}"
 
 
+LYRICS_LIMIT: Final = 800
+"""Characters of a Suno bracket-only Lyrics structure."""
+_LYRICS_HEAD: Final = re.compile(r"\ALyrics(?:\s*\([^)]*\))?:\Z")
+_BRACKET_LINE: Final = re.compile(r"\A\[[^\[\]]+\]\Z")
+_SECTION_NAME: Final = re.compile(r"\A\[\s*([A-Za-z][A-Za-z0-9 -]{1,24}?)(?:\s*[:\]]|\Z)")
+_DRUM_WORDS: Final = re.compile(
+    r"\b(?:drums?|percussion|kick|snare|hi-?hats?|shaker|clap|rimshot|808|"
+    r"sleigh[\s-]?bells?|jingle\w*|chimes?)\b", re.IGNORECASE)
+
+
+def lyrics_problem(text: str, *, drumless: bool = False) -> str | None:
+    """Why a Suno bracket-only Lyrics structure cannot be used, or ``None``.
+
+    Every non-empty line must be a single ``[...]`` cue (zero sung/spoken lyrics), with
+    4 to 8 lines and at least 3 distinct section names so 2:30 clips evolve instead of
+    looping.
+    """
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    if not lines:
+        return "Lyrics structure is empty"
+    if len(text) > LYRICS_LIMIT:
+        return f"Lyrics structure is more than {LYRICS_LIMIT} characters ({len(text)})"
+    if len(lines) < 4:
+        return f"Lyrics structure has only {len(lines)} line(s) (need 4 to 8)"
+    if len(lines) > 8:
+        return f"Lyrics structure has {len(lines)} lines (at most 8)"
+    for line in lines:
+        if not _BRACKET_LINE.match(line):
+            return f"Lyrics line is not bracket-only ({line[:60]!r})"
+    sections: set[str] = set()
+    for line in lines:
+        m = _SECTION_NAME.match(line)
+        if m:
+            sections.add(" ".join(m.group(1).lower().split()))
+    if len(sections) < 3:
+        return (f"Lyrics structure has only {len(sections)} distinct section name(s) "
+                "(need at least 3, e.g. Intro, Verse, Chorus, Bridge, Outro)")
+    vocal = _VOCAL_WORD.search(_VOCAL_NEGATED.sub(" ", text))
+    if vocal:
+        return f"Lyrics names a vocal part ({vocal.group(0)!r})"
+    if _CHOPS.search(text):
+        return "Lyrics names synth chops (Suno turns them into vocal snippets)"
+    if _URL.search(text):
+        return "Lyrics contains a URL"
+    artist = _artist_problem(text)
+    if artist:
+        return f"Lyrics {artist}"
+    if drumless:
+        drum = _DRUM_WORDS.search(text)
+        if drum:
+            return f"Lyrics names {drum.group(0)!r} in a song without drums"
+    return None
+
+
 # -- P4's sheets and records -----------------------------------------------------------------
 
 _HEAD: Final = re.compile(r"\A(Styles|Prompt) \((\d+) characters;([^)]*)\):\Z")
@@ -586,6 +649,8 @@ class Song:
     exclude: str | None
     lines: tuple[str, ...]
     facts: Facts
+    lyrics: str | None = None
+    """Tailored bracket-only Lyrics structure (Suno only)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -609,14 +674,25 @@ def _load(path: Path) -> dict[str, Any] | None:
     return loaded if isinstance(loaded, dict) and isinstance(loaded.get("songs"), dict) else None
 
 
-def _field(lines: Sequence[str]) -> tuple[str, str, str | None] | None:
+def _field(lines: Sequence[str]) -> tuple[str, str, str | None, str | None] | None:
     if len(lines) < 2:
         return None
     head = _HEAD.match(lines[0])
     if head is None:
         return None
     exclude = next((x[len(_EXCLUDE):] for x in lines[2:] if x.startswith(_EXCLUDE)), None)
-    return head.group(1), lines[1], exclude
+    lyrics_lines: list[str] = []
+    for i in range(2, len(lines)):
+        if _LYRICS_HEAD.match(lines[i]):
+            for raw in lines[i + 1:]:
+                stripped = raw.strip()
+                if stripped.startswith("[") and stripped.endswith("]"):
+                    lyrics_lines.append(stripped)
+                else:
+                    break
+            break
+    lyrics = "\n".join(lyrics_lines) if lyrics_lines else None
+    return head.group(1), lines[1], exclude, lyrics
 
 
 def facts_of(prompt: str, block: str) -> Facts:
@@ -665,7 +741,8 @@ def waiting_songs(inboxes: Sequence[Path], tracks: Iterable[str]) -> list[Song]:
                                   field=found[0], text=found[1], exclude=found[2],
                                   lines=lines,
                                   facts=facts_of(str(entries[code].get("prompt") or ""),
-                                                 block)))
+                                                 block),
+                                  lyrics=found[3]))
     return songs
 
 
@@ -697,15 +774,28 @@ def _write_atomic(path: Path, text: str) -> None:
         tmp.unlink(missing_ok=True)
 
 
-def _new_lines(song: Song, text: str, exclude: str | None) -> list[str]:
+def _new_lines(song: Song, text: str, exclude: str | None,
+               lyrics: str | None = None) -> list[str]:
     head = _HEAD.match(song.lines[0])
     assert head is not None  # a Song is only made from a line that matches
     out = [f"{song.field} ({len(text)} characters;{head.group(3)}):", text]
+    skipping_lyrics = False
     for line in song.lines[2:]:
+        if skipping_lyrics:
+            stripped = line.strip()
+            if stripped.startswith("[") and stripped.endswith("]"):
+                continue
+            skipping_lyrics = False
+        if _LYRICS_HEAD.match(line):
+            skipping_lyrics = True
+            continue
         if line.startswith(_EXCLUDE):
             out.append(f"{_EXCLUDE}{exclude or line[len(_EXCLUDE):]}")
         elif not line.startswith("Warning: "):  # P4's cut-off warning: the text fits
             out.append(line)
+    if song.field == "Styles" and lyrics:
+        out.append("Lyrics (bracket-only structure; paste into Lyrics):")
+        out.extend(ln.strip() for ln in lyrics.splitlines() if ln.strip())
     return out
 
 
@@ -929,22 +1019,36 @@ SONGS_SYSTEM: Final = (
     "prominent melody, a hook or a lift.\n"
     "ALBUM COHESION: a video is one album. Use only the instruments its template texts "
     "name (4 to 5 core instruments native to the sub-style); never add an instrument "
-    "from outside them (no pan flute, trumpet, xylophone, clarinet, music box or the like "
-    "in an electronic sub-style). Make songs differ by key, groove, and pad and filter "
+    "from outside them (except as REQUIRED by OWNER THEME below). Make songs differ by "
+    "key, groove, and pad and filter "
     "texture, and differ from the recent videos' prompts, not by new instruments. Keep "
     "the template's concrete sonic descriptors; do not replace them with vague words "
     "(\"clean soft glow\").\n"
     "Use sound words only, never light or picture words (glowing, frosted, candlelit, "
     "-lit, amber): Suno does not hear them. Never synth chops of any kind (Suno turns "
     "them into vocal snippets): use soft muted plucks or filtered stabs.\n"
-    "OWNER THEME (only when the request gives one): keep the deep-focus sound; the theme "
-    "shows only as sound. For a winter, Christmas or year-end theme: exactly one soft "
-    "seasonal sound in every song, as a short tag next to the pad (\"filtered pad, faint "
-    "celesta\"): celesta or glockenspiel in a major key; celesta, glockenspiel or music "
-    "box in a minor key; sleigh bells only in a song with drums; never two bell sounds "
-    "(a template's bell synth already is one, so add nothing). A winter word alone "
-    "(frost, snow) is not a sound. Never a carol, a known melody or a festive lead; the "
-    "code adds \"christmas carol, jingle\" to Exclude.\n"
+    "OWNER THEME (only when the request gives one): for a winter, Christmas or "
+    "year-end theme, Christmas/holiday is the PRIMARY BASE INGREDIENT, cooked in the "
+    "video's futuristic, sleek, chill electronic style (not a 1% garnish). Open Styles "
+    "with a Christmas/holiday electronic tag inside the first 120 characters (e.g. "
+    "\"christmas ambient electronic, warm holiday chord progression\" or \"futuristic "
+    "christmas chill, warm holiday harmony\"), then an allowed mood (focused, calm, "
+    "dreamy, hopeful, uplifting — never dark or nostalgic), BPM, key. REQUIRED IN EVERY "
+    "SONG (overrides ALBUM COHESION above): include 1 to 2 festive bell sounds in Styles "
+    "(celesta, glockenspiel, sleigh bells only on songs with drums, music box only in "
+    "minor keys — a template's bell synth counts as 1), paired with warm holiday keys (felt piano, rhodes, "
+    "vibraphone) and futuristic synths/sub bass, evolving groove or free-time, warm "
+    "cozy holiday reverb (drop cold/dark rainy template descriptors such as \"dark "
+    "spacious production\" or \"wet pavement shimmer\"), and \"instrumental\" last. "
+    "Still smooth, modern, study/work-friendly — no cheesy pop, no loud brass band, "
+    "no vocals. The code adds \"loud brass, cheesy pop\" to Exclude.\n"
+    "LYRICS (Styles box only): return a tailored bracket-only section structure in "
+    "\"lyrics\" (5 to 6 lines, each line strictly [Section: concise musical cues], "
+    "zero text outside brackets, at least 3 distinct section names such as Intro, Verse, "
+    "Chorus, Bridge, Outro) matched specifically to that song's instruments, mood, "
+    "groove (or free-time with NO drum/percussion/bell-percussion words on drumless "
+    "songs), and theme. Give [Bridge: ...] a clear chord or texture shift so 2:30 "
+    "clips evolve instead of looping repetitively. Never mention vocals or chops.\n"
     f"EXCLUDE (Styles box only): at most {EXCLUDE_MAX} short items as plain words, "
     "starting \"vocals, singing, choir\"; for a song whose template excludes drums add "
     "\"drums, percussion\"; then what would pull attention (EDM drop, harsh lead synth, "
@@ -974,7 +1078,8 @@ SONGS_SCHEMA: Final[dict[str, Any]] = {
         "songs": {"type": "array", "items": {
             "type": "object",
             "properties": {"stem": {"type": "string"}, "styles": {"type": "string"},
-                           "exclude": {"type": "string"}},
+                           "exclude": {"type": "string"},
+                           "lyrics": {"type": "string"}},
             "required": ["stem", "styles"]}},
         "review": {"type": "string"}},
     "required": ["songs", "review"]}
@@ -1005,8 +1110,9 @@ def songs_prompt(brief: Brief) -> str:
         f"{json.dumps(brief.recent, ensure_ascii=False, indent=1)}\n\n"
         f"{_song_context(brief.context)}"
         "Return songs: one entry per stem with styles (the full text for its box) and, for "
-        "a Styles box only, exclude (what to keep out); and review: one to three sentences "
-        "on how the songs differ from each other and from the last videos.")
+        "a Styles box only, exclude (what to keep out) and lyrics (the tailored "
+        "bracket-only section structure); and review: one to three sentences on how the "
+        "songs differ from each other and from the last videos.")
 
 
 _SONG_CONTEXT: Final = (
@@ -1051,14 +1157,20 @@ ART_SYSTEM: Final = (
     "recent videos' pictures. Only A uses the video's visual world; B and C take completely "
     "different settings, unlike each other.\n\n"
     "OWNER THEME (only when the video gives an owner_theme): show it in all three "
-    "pictures through setting and light. For Christmas or year-end: snow outside (snow "
-    "only, never rain and snow together: it renders as slush), warm string lights, and a "
-    "festive cue big enough to read at phone size, such as a small warmly lit tree on the "
-    "desk or sill; a wreath alone is too small. Keep every light and decoration out of "
-    "the text zone (string lights along a lower window frame or the desk, never an "
-    "overhead beam in a top zone). Each picture keeps one clear focal subject. No Santa, "
-    "no cartoon or clip-art style, no crowded decorations. The phrase stays about focus "
-    "or work (WINTER FOCUS is fine).\n\n"
+    "pictures through setting and light. For Christmas or year-end: make Christmas the "
+    "unmistakable, warm, joyful hero atmosphere of ALL three scenes — NEVER cold, dark, "
+    "dim, gloomy, or icy-blue-dominated. Feature a prominent, warmly lit decorated "
+    "Christmas tree with golden lights and ornaments (not a tiny twig on a sill), warm "
+    "glowing string lights, festive garland or a cozy fireplace, and rich warm gold, "
+    "amber, crimson, and emerald holiday lighting filling the room "
+    "(gentle snow outside is fine — snow only; if the video's visual world mentions "
+    "rain, replace rain and wet glass with dry snow so it never mixes rain and snow "
+    "into slush). Keep every "
+    "light and decoration out of the text zone (string lights along a lower window frame "
+    "or the desk, never an overhead beam in a top zone). Each picture keeps one clear "
+    "focal subject. No Santa, no cartoon or clip-art style, no crowded decorations. "
+    "Phrases should openly celebrate the season with focus/work/study (e.g. CHRISTMAS "
+    "FOCUS, HOLIDAY STUDY, CHRISTMAS STUDY, HOLIDAY FOCUS, FESTIVE WORK, WINTER FOCUS).\n\n"
     "TEXT OVERLAY RULES:\n"
     "- The image has NO text: write the scene with no words, letters or quotation marks.\n"
     "- The phrase is drawn afterwards in a clean unstroked heavy white sans-serif over a soft "
@@ -1575,14 +1687,20 @@ class Director:
                                            extra)
                 if song.field != "Styles" or song.exclude is None:
                     exclude = None  # only Suno's sheet has an Exclude box
+                drumless = "percussion" in str(song.exclude or "").lower()
+                raw_lyrics = str((got or {}).get("lyrics") or "")
+                lyrics = ("\n".join(" ".join(ln.split()) for ln in raw_lyrics.splitlines()
+                                    if ln.strip()) or None) if song.field == "Styles" else None
                 problem = ("no text from Claude" if not got
                            else styles_problem(text, song.facts, box=song.field,
                                                templates=templates, seasonal=seasonal,
-                                               drumless="percussion" in str(
-                                                   song.exclude or "").lower())
-                           or (exclude_problem(exclude) if exclude else None))
+                                               drumless=drumless)
+                           or (exclude_problem(exclude) if exclude else None)
+                           or (("no Lyrics bracket structure from Claude" if not lyrics
+                                else lyrics_problem(lyrics, drumless=drumless))
+                               if song.field == "Styles" else None))
                 if problem is None:
-                    written[song.stem] = _new_lines(song, text, exclude)
+                    written[song.stem] = _new_lines(song, text, exclude, lyrics)
                 else:
                     refused[song.stem] = problem
                     refused_texts[song.stem] = text[:400]
