@@ -132,8 +132,10 @@ def test_a_template_phrase_with_dark_in_it_may_be_kept_word_for_word() -> None:
     longer = ("deep future garage, focused, foggy pad, dark spacious production with a "
               "warm amber glow, instrumental")
     assert styles_problem(longer, FACTS, templates=templates) is None
+    reworded = "deep future garage, focused, dark spacious late-night texture, instrumental"
+    assert styles_problem(reworded, FACTS, templates=templates) is None  # live 2026-12-21
     for added in ("deep future garage, dark moody pads, instrumental",
-                  "deep future garage, dark spacious mix, instrumental"):
+                  "deep future garage, dark pads, instrumental"):
         assert "dark" in str(styles_problem(added, FACTS, templates=templates))
     assert "dark" in str(styles_problem(kept, FACTS))  # no template: refused as before
 

@@ -463,9 +463,9 @@ def styles_problem(text: str, facts: Facts, *, box: str = "Styles",
     # P3's future garage has "dark spacious production", and the prompt tells Claude to
     # keep the template's descriptors (2026-12-21: 6 of #24's songs were refused for it).
     checked = text.lower()
-    for phrase in {p.strip().lower() for t in templates for p in t.split(",")
-                   if _OFF_MOOD.search(p)}:
-        checked = checked.replace(phrase, " ")  # also inside a longer phrase of Claude's
+    for template in templates:  # "dark spacious ..." reworded keeps the template's pair
+        for pair in re.finditer(rf"\b(?:{'|'.join(_OFF_MOODS)})\s+[a-z-]+", template.lower()):
+            checked = checked.replace(pair.group(0), " ")
     off_word = _OFF_MOOD.search(_NEGATED_WORD.sub(" ", checked))
     if off or off_word:
         return (f"names a mood outside {', '.join(sorted(allowed))} "
