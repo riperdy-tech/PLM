@@ -43,3 +43,28 @@ in the background (ADR-0048). The owner chose (2026-12-21):
 A seasonal video reaches holiday searches and still works as focus music after the
 holiday. The title split is asked of Claude, not checked in code; the owner sees and
 can edit every title and picture before anything is published.
+
+## Amendment 2026-12-21: Gemini's review of project #24
+
+The owner had Gemini review #24's prompts. These points are now checked in code
+(`director.py`):
+
+* Songs, for any video:
+  * no synth chops (Suno v6 turns future garage's chops into vocal snippets). P3's
+    `pitched_synth_chops` lead is now `filtered_synth_stabs` (arrangement policy v12);
+  * no light or picture words (glowing, frosted, candlelit, -lit, amber) unless the
+    template has them, because Suno answers to sound words.
+* Songs, for a winter theme:
+  * exactly one bell sound per song. A template's bell synth counts as one, and so does
+    each part of "music-box chime";
+  * no sleigh bells or chimes in a song that excludes drums and percussion;
+  * no music box in a major key (it drifts into a lullaby);
+  * Exclude gets "christmas carol, jingle" after the vocal (and drum) items.
+* Pictures:
+  * no music genre named in a scene;
+  * never rain and snow together (it renders as slush).
+* Pictures, asked of Claude only (not checked in code):
+  * lights and decorations stay out of the text zone, which is the whole upper third for
+    `top`;
+  * the festive cue must read at phone size (a small lit tree, not only a wreath);
+  * phrases prefer a broad use word (FOCUS, WORK, STUDY).

@@ -322,8 +322,25 @@ SEASONAL_SOUNDS: Final = ("celesta", "celeste", "glockenspiel", "music box")
 2026-12-21: "subtle festive": the deep-focus sound stays, one seasonal colour per song)."""
 _SEASONAL_SOUND: Final = re.compile(
     r"\b(?:celesta|celeste|glockenspiel|music[\s-]?box(?:es)?|sleigh[\s-]?bells?|"
-    r"chimes?)\b", re.IGNORECASE)
-"""What counts as the song's seasonal sound (a sleigh-bell shimmer or a chime too)."""
+    r"chimes?|bell\s+synth)\b", re.IGNORECASE)
+"""What counts as the song's seasonal sound (a sleigh-bell shimmer, a chime, or a
+template's own bell synth too); a song has exactly one (Gemini review 2026-12-21: two
+bell timbres, "music-box chime" or celesta with a bell synth, crowd the pad)."""
+_PERCUSSIVE_BELL: Final = re.compile(r"\b(?:sleigh[\s-]?bells?|jingle\w*|chimes?)\b",
+                                     re.IGNORECASE)
+"""Bells Suno hears as percussion: not in a song that excludes drums and percussion."""
+_MUSIC_BOX: Final = re.compile(r"\bmusic[\s-]?box(?:es)?\b", re.IGNORECASE)
+_CHOPS: Final = re.compile(r"\bchops?\b", re.IGNORECASE)
+"""Pitched synth chops: Suno v6 hears future garage's vocal chops in them and adds voice
+snippets even with vocals excluded (Gemini review 2026-12-21)."""
+_VISUAL_WORD: Final = re.compile(
+    r"\b(?:glow\w*|[a-z]+-glow|candle\w*|[a-z]+-lit|frost\w*|moonlit|lamplit|sunlit|"
+    r"starlit|neon|amber)\b", re.IGNORECASE)
+"""Light and picture words: Suno answers to sound words, not lighting (Gemini review
+2026-12-21: "glowing production", "frosted reverb tails", "candlelit street ambience")."""
+THEME_EXCLUDES: Final = ("christmas carol", "jingle")
+"""Exclude items a winter, Christmas or year-end theme adds after the vocal (and drum)
+items, so a bell does not turn the song into a carol (Gemini review 2026-12-21)."""
 _WINTER_THEME: Final = re.compile(
     r"christmas|xmas|holiday|festive|winter|snow|year[\s-]?end|new\s+year", re.IGNORECASE)
 
@@ -371,13 +388,15 @@ DRUM_EXCLUDES: Final = ("drums", "percussion")
 """What a song without drums keeps next in its Exclude text."""
 
 
-def exclude_text(text: str, template: str | None) -> str | None:
+def exclude_text(text: str, template: str | None,
+                 extra: Sequence[str] = ()) -> str | None:
     """Claude's Exclude text as kept (outside review 2026-12-18): it starts with
     :data:`VOCAL_EXCLUDES`, then :data:`DRUM_EXCLUDES` when the template excludes drums
-    (a song without drums), then Claude's other items; at most :data:`EXCLUDE_MAX`."""
+    (a song without drums), then ``extra`` (:data:`THEME_EXCLUDES`), then Claude's other
+    items; at most :data:`EXCLUDE_MAX`."""
     items = [item.strip() for item in text.split(",") if item.strip()]
     drumless = "drums" in {item.strip().lower() for item in (template or "").split(",")}
-    head = [*VOCAL_EXCLUDES, *(DRUM_EXCLUDES if drumless else ())]
+    head = [*VOCAL_EXCLUDES, *(DRUM_EXCLUDES if drumless else ()), *extra]
     kept = list(dict.fromkeys([*head, *(i for i in items if i.lower() not in head)]))
     return ", ".join(kept[:EXCLUDE_MAX]) or None
 _FOREGROUND_OPENING: Final = re.compile(
@@ -417,12 +436,14 @@ def _artist_problem(text: str) -> str | None:
 
 
 def styles_problem(text: str, facts: Facts, *, box: str = "Styles",
-                   templates: Sequence[str] = (), seasonal: Sequence[str] = ()) -> str | None:
+                   templates: Sequence[str] = (), seasonal: Sequence[str] = (),
+                   drumless: bool = False) -> str | None:
     """Why Claude's Styles (or Prompt) text cannot be used, or ``None``. ``box``: the
     song's box (``Styles`` for Suno, ``Prompt`` for Flow Music); ``templates``: this
     video's template texts, whose instruments are the only ones a text may name;
     ``seasonal``: the owner's theme's sounds (:func:`seasonal_sounds`): a text has one
-    seasonal sound and adds at most one of these."""
+    seasonal sound and adds at most one of these; ``drumless``: the song excludes drums
+    and percussion."""
     if len(text) > TEXT_LIMIT:
         return f"is more than {TEXT_LIMIT} characters ({len(text)})"
     if not text.strip():
@@ -448,9 +469,28 @@ def styles_problem(text: str, facts: Facts, *, box: str = "Styles",
         if len(festive) > 1:
             return (f"names {festive[0]!r} and {festive[1]!r}: at most one seasonal sound "
                     "per song")
-    if seasonal and not _SEASONAL_SOUND.search(text):  # owner 2026-12-21: every song
-        return ("has no soft seasonal sound (the theme asks for one in every song: "
-                "celesta, glockenspiel, music box or sleigh bells)")
+    if seasonal:
+        sounds = [m.group(0).lower() for m in _SEASONAL_SOUND.finditer(text)]
+        if not sounds:  # owner 2026-12-21: every song
+            return ("has no soft seasonal sound (the theme asks for one in every song: "
+                    "celesta, glockenspiel, music box or sleigh bells)")
+        if len(sounds) > 1:
+            return f"has two bell sounds ({sounds[0]!r} and {sounds[1]!r}): keep one"
+        bell = _PERCUSSIVE_BELL.search(text) if drumless else None
+        if bell:
+            return (f"names {bell.group(0)!r} in a song without drums: Suno hears it as "
+                    "percussion (use celesta or glockenspiel)")
+        if _MUSIC_BOX.search(text) and "major" in (facts.key or "").lower():
+            return ("names a music box in a major key: it drifts into a lullaby (use "
+                    "celesta or glockenspiel)")
+    if _CHOPS.search(text):
+        return ("names synth chops: Suno turns them into vocal snippets (use soft muted "
+                "plucks or filtered stabs)")
+    allowed_light = {m.group(0).lower() for t in templates for m in _VISUAL_WORD.finditer(t)}
+    light = [m.group(0) for m in _VISUAL_WORD.finditer(text)
+             if m.group(0).lower() not in allowed_light]
+    if light:
+        return f"names a light or picture word ({light[0]!r}): Suno answers to sound words"
     vocal = _VOCAL_WORD.search(_VOCAL_NEGATED.sub(" ", text))
     if vocal:
         return f"names a vocal part ({vocal.group(0)!r})"
@@ -808,7 +848,21 @@ def art_problem(scene: str, phrase: str, text_zone: str, *,
         return f"the scene shows a person up close ({body.group(0)!r})"
     if _URL.search(scene):
         return "contains a URL"
+    genre = _SCENE_GENRE.search(scene)
+    if genre:
+        return f"the scene names a music genre ({genre.group(0)!r}), which has no picture"
+    if _RAIN.search(scene) and _SNOW.search(scene):
+        return "the scene has rain and snow together (it renders as slush): choose one"
     return _artist_problem(scene)
+
+
+_SCENE_GENRE: Final = re.compile(
+    r"\b(?:future[\s-]garage|chillstep|breakbeat|electronica|downtempo|synthwave|"
+    r"lo-?fi|techno|edm)\b", re.IGNORECASE)
+_RAIN: Final = re.compile(r"\b(?:rain\w*|downpour|drizzle)\b", re.IGNORECASE)
+_SNOW: Final = re.compile(r"\bsnow\w*\b", re.IGNORECASE)
+"""Gemini review 2026-12-21 of project #24's pictures: "future-garage cityscape" has no
+picture, and rain with snow renders as slush."""
 
 
 def _store_art(brief: ArtBrief, written: Mapping[str, tuple[str, str, str]],
@@ -880,12 +934,17 @@ SONGS_SYSTEM: Final = (
     "texture, and differ from the recent videos' prompts, not by new instruments. Keep "
     "the template's concrete sonic descriptors; do not replace them with vague words "
     "(\"clean soft glow\").\n"
-    "OWNER THEME (only when the request gives one): keep the deep-focus sound and let "
-    "the theme show as colour: warmer, glowing texture words and, for a winter, Christmas "
-    "or year-end theme, exactly one soft seasonal sound in every song (celesta, "
-    "glockenspiel or music box, or a faint sleigh-bell shimmer), set back with the pad, "
-    "never the lead; a winter word alone (frost, snow) is not enough; "
-    "never a carol, a known melody or a festive lead.\n"
+    "Use sound words only, never light or picture words (glowing, frosted, candlelit, "
+    "-lit, amber): Suno does not hear them. Never synth chops of any kind (Suno turns "
+    "them into vocal snippets): use soft muted plucks or filtered stabs.\n"
+    "OWNER THEME (only when the request gives one): keep the deep-focus sound; the theme "
+    "shows only as sound. For a winter, Christmas or year-end theme: exactly one soft "
+    "seasonal sound in every song, as a short tag next to the pad (\"filtered pad, faint "
+    "celesta\"): celesta or glockenspiel in a major key; celesta, glockenspiel or music "
+    "box in a minor key; sleigh bells only in a song with drums; never two bell sounds "
+    "(a template's bell synth already is one, so add nothing). A winter word alone "
+    "(frost, snow) is not a sound. Never a carol, a known melody or a festive lead; the "
+    "code adds \"christmas carol, jingle\" to Exclude.\n"
     f"EXCLUDE (Styles box only): at most {EXCLUDE_MAX} short items as plain words, "
     "starting \"vocals, singing, choir\"; for a song whose template excludes drums add "
     "\"drums, percussion\"; then what would pull attention (EDM drop, harsh lead synth, "
@@ -973,24 +1032,32 @@ ART_SYSTEM: Final = (
     "source (sunbeams, glowing lamp pool, fireplace, neon reflections).\n"
     "- Human presence is encouraged as a back-view silhouette or tiny distant figure to create "
     "aspiration and immersion; never show an identifiable face or close-up hands.\n"
-    "- Nothing branded, no real or famous person.\n"
-    "- Leave one clean, high-contrast negative-space zone (upper third, or upper-left or "
-    "upper-right) where bold text will be overlaid, and name it in the scene.\n"
+    "- Nothing branded, no real or famous person. Never name a music genre in a scene "
+    "(the image model has no picture of 'future garage').\n"
+    "- Leave one clean, high-contrast negative-space zone where bold text will be "
+    "overlaid, and name it in the scene: for top, the whole upper third of the frame is "
+    "smooth sky or wall; for upper_left or upper_right, that corner (about 45% of the "
+    "width, the upper 40%) has no lights, frames or objects.\n"
     "- Keep each picture's assigned look, but invent a fresh, striking scene, unlike the "
     "recent videos' pictures. Only A uses the video's visual world; B and C take completely "
     "different settings, unlike each other.\n\n"
     "OWNER THEME (only when the video gives an owner_theme): show it in all three "
-    "pictures through setting and light. For Christmas or year-end: snow outside, warm "
-    "string lights, a small decorated tree or a wreath, while each picture keeps one clear "
-    "focal subject and its clean text zone. No Santa, no cartoon or clip-art style, no "
-    "crowded decorations. The phrase stays about focus or work (WINTER FOCUS is fine).\n\n"
+    "pictures through setting and light. For Christmas or year-end: snow outside (snow "
+    "only, never rain and snow together: it renders as slush), warm string lights, and a "
+    "festive cue big enough to read at phone size, such as a small warmly lit tree on the "
+    "desk or sill; a wreath alone is too small. Keep every light and decoration out of "
+    "the text zone (string lights along a lower window frame or the desk, never an "
+    "overhead beam in a top zone). Each picture keeps one clear focal subject. No Santa, "
+    "no cartoon or clip-art style, no crowded decorations. The phrase stays about focus "
+    "or work (WINTER FOCUS is fine).\n\n"
     "TEXT OVERLAY RULES:\n"
     "- The image has NO text: write the scene with no words, letters or quotation marks.\n"
     "- The phrase is drawn afterwards in a clean unstroked heavy white sans-serif over a soft "
     "dark gradient. In 'text_zone' give the clean area your scene keeps open for it: "
     "upper_left, upper_right or top (top: one centred line across the upper third).\n"
     "- Phrase: 1 to 3 punchy words (max 20 chars, letters only) about focus, work, or flow "
-    "(e.g., DEEP FOCUS, LOCK IN, FLOW STATE, DEEP WORK, STUDY FLOW). No medical/brainwave/Hz/"
+    "(e.g., DEEP FOCUS, DEEP WORK, WINTER FOCUS, STUDY FLOW, LOCK IN); prefer a broad use "
+    "word (FOCUS, WORK, STUDY): a vague mood phrase (NIGHT FLOW) is weak. No medical/brainwave/Hz/"
     "ADHD/memory claims, no sleep/relaxation/meditation words. Each of A, B, C uses a "
     "different phrase, and none repeats a recent video's phrase.\n"
     "Answer only with the requested JSON.")
@@ -1493,13 +1560,17 @@ class Director:
                 got = by_stem.get(song.stem)
                 text = " ".join(str((got or {}).get("styles") or "").split())
                 exclude = " ".join(str((got or {}).get("exclude") or "").split()) or None
-                if exclude:  # a long list is cut, not refused; the vocal items lead
-                    exclude = exclude_text(exclude, song.exclude)
+                extra = THEME_EXCLUDES if seasonal else ()
+                if exclude or extra:  # a long list is cut, not refused; vocal items lead
+                    exclude = exclude_text(exclude or song.exclude or "", song.exclude,
+                                           extra)
                 if song.field != "Styles" or song.exclude is None:
                     exclude = None  # only Suno's sheet has an Exclude box
                 problem = ("no text from Claude" if not got
                            else styles_problem(text, song.facts, box=song.field,
-                                               templates=templates, seasonal=seasonal)
+                                               templates=templates, seasonal=seasonal,
+                                               drumless="percussion" in str(
+                                                   song.exclude or "").lower())
                            or (exclude_problem(exclude) if exclude else None))
                 if problem is None:
                     written[song.stem] = _new_lines(song, text, exclude)

@@ -129,8 +129,8 @@ def test_a_template_phrase_with_dark_in_it_may_be_kept_word_for_word() -> None:
                   "instrumental")]
     kept = "deep future garage, focused, foggy pad, dark spacious production, instrumental"
     assert styles_problem(kept, FACTS, templates=templates) is None
-    longer = ("deep future garage, focused, foggy pad, dark spacious production with a "
-              "warm amber glow, instrumental")
+    longer = ("deep future garage, focused, foggy pad, dark spacious production with "
+              "wide stereo reverb, instrumental")
     assert styles_problem(longer, FACTS, templates=templates) is None
     reworded = "deep future garage, focused, dark spacious late-night texture, instrumental"
     assert styles_problem(reworded, FACTS, templates=templates) is None  # live 2026-12-21
@@ -176,6 +176,57 @@ def test_the_song_request_carries_the_owners_theme(tmp_path: Path) -> None:
     record = json.loads((music / "trk_1.songs.json").read_text(encoding="utf-8"))
     assert record["songs"]["v1"]["lines"][1] == festive  # the bell sound is accepted
     assert studio.project(2)["theme"] == "Christmas / year-end"  # wf_1, the second run
+
+
+def test_gemini_review_of_project_24s_songs_is_kept_in_code() -> None:
+    """Gemini's review of project #24 (2026-12-21): chops turn into voices, sleigh bells
+    are percussion, two bells crowd the pad, a music box in a major key is a lullaby, and
+    Suno does not hear light words."""
+    seasonal = seasonal_sounds("Christmas, year end")
+    minor = FACTS
+    major = Facts(bpm=84, key="F major", moods=("focused", "calm"), seconds=180,
+                  instrumental=True)
+    templates = [("deep future garage, calm, soft bell synth, warm pads, soft amber tape "
+                  "hiss, instrumental")]
+
+    def problem(text: str, facts: Facts = minor, **kw: Any) -> str:
+        return str(styles_problem(text, facts, templates=templates, seasonal=seasonal, **kw))
+
+    ok = "deep future garage, calm, warm pads, faint celesta, instrumental"
+    assert styles_problem(ok, minor, templates=templates, seasonal=seasonal) is None
+    assert "chops" in problem("deep future garage, calm, faint celesta, soft pitched synth "
+                              "chops, instrumental")
+    assert "percussion" in problem("deep future garage, calm, faint sleigh-bell shimmer, "
+                                   "warm pads, instrumental", drumless=True)
+    assert styles_problem("deep future garage, calm, faint sleigh bells, warm pads, "
+                          "instrumental", minor, templates=templates, seasonal=seasonal) is None
+    assert "two bell" in problem("deep future garage, calm, filtered pad with a "
+                                 "music-box chime, instrumental")
+    assert "two bell" in problem("deep future garage, calm, faint celesta, soft bell "
+                                 "synth, instrumental")
+    assert styles_problem("deep future garage, calm, soft bell synth, warm pads, "
+                          "instrumental", minor, templates=templates,
+                          seasonal=seasonal) is None  # the template's bell is the one
+    assert "lullaby" in problem("deep future garage, calm, faint music box, warm pads, "
+                                "instrumental", major)
+    assert "music box" not in problem("deep future garage, calm, faint music box, warm "
+                                      "pads, instrumental")
+    for light in ("glowing", "frosted", "candlelit", "frost-lit"):
+        assert repr(light) in problem(f"deep future garage, calm, faint celesta, {light} "
+                                      "pad, instrumental"), light
+    assert styles_problem("deep future garage, calm, faint celesta, soft amber tape hiss, "
+                          "instrumental", minor, templates=templates,
+                          seasonal=seasonal) is None  # the template's own word
+
+
+def test_a_winter_theme_adds_carol_and_jingle_to_exclude() -> None:
+    from plm_platform.dashboard.director import THEME_EXCLUDES
+
+    assert exclude_text("harsh lead synth", "vocals, singing, choir", THEME_EXCLUDES) == (
+        "vocals, singing, choir, christmas carol, jingle, harsh lead synth")
+    assert exclude_text("a", "vocals, singing, choir, drums, percussion",
+                        THEME_EXCLUDES) == (
+        "vocals, singing, choir, drums, percussion, christmas carol")
 
 
 def test_claudes_exclude_starts_with_the_vocal_items() -> None:
@@ -669,6 +720,15 @@ def test_a_picture_that_does_not_show_the_theme_keeps_a_themed_template(
         assert kept["written_by"] == "template" and "the theme" in kept["director_refused"]
         assert kept["prompt"].endswith(WINTER_SCENE)
     assert (art / PKG / "PROMPTS.md").read_text(encoding="utf-8").count(WINTER_SCENE) == 2
+
+
+def test_a_scene_never_names_a_genre_or_mixes_rain_and_snow() -> None:
+    """Gemini review of project #24's pictures (2026-12-21)."""
+    assert "genre" in str(art_problem(f"{SCENE}, a future-garage cityscape", "DEEP FOCUS",
+                                      "top"))
+    assert "slush" in str(art_problem(f"{SCENE}, rain on the glass and snow drifting past",
+                                      "DEEP FOCUS", "top"))
+    assert art_problem(f"{SCENE}, snow drifting past the glass", "DEEP FOCUS", "top") is None
 
 
 def test_a_picture_that_fails_a_check_keeps_the_template(tmp_path: Path) -> None:

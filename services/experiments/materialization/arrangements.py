@@ -51,7 +51,9 @@ import hashlib
 from collections.abc import Collection, Sequence
 from typing import Any, Final
 
-ARRANGEMENT_VERSION: Final[str] = "p3-album-contrast-v11"
+ARRANGEMENT_VERSION: Final[str] = "p3-album-contrast-v12"
+"""v12 (2026-12-21): future garage's "pitched synth chops" lead is "filtered synth stabs";
+Suno v6 turned the chops into vocal snippets (Gemini review of project #24)."""
 _PATTERNS: Final[tuple[tuple[str, str, str, str], ...]] = (
     ("syncopated offbeat accents", "short ascending question phrases", "sparse sustained voicings", "minimal opening, gradual layers"),
     ("straight laid-back pulse", "long descending legato lines", "moving inner voices", "melody-first opening, sparse ending"),
@@ -254,7 +256,7 @@ v6: focus_electronic)."""
 
 _SUBGENRE_PALETTES: Final[dict[str, dict[str, tuple[str, ...]]]] = {
     "future_garage_focus": {
-        "lead": ("pitched_synth_chops", "airy_synth_lead", "felt_piano", "muted_synth_pluck",
+        "lead": ("filtered_synth_stabs", "airy_synth_lead", "felt_piano", "muted_synth_pluck",
                  "echo_electric_guitar", "soft_bell_synth", "warm_synth_keys",
                  "soft_detuned_synth"),
         "bass": ("soft_round_sub_bass", "warm_sub_bass", "filtered_sub_bass", "deep_sine_bass"),

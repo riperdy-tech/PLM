@@ -323,7 +323,7 @@
       "key_profile": "F_minor",
       "song_structure": "loop_progression",
       "hook_profile": "atmospheric",
-      "instrumentation_profile": ["airy_synth_pad", "pitched_synth_chops", "shuffled_soft_garage_drums", "reese_sub_bass"],
+      "instrumentation_profile": ["airy_synth_pad", "filtered_synth_stabs", "shuffled_soft_garage_drums", "reese_sub_bass"],
       "production_style": "deep_reverb_spacious"
     },
     "focus_soft_cyber_electronica": {
