@@ -1488,6 +1488,7 @@ class Director:
             seasonal = seasonal_sounds(str(brief.context.get("theme") or ""))
             written: dict[str, list[str]] = {}
             refused: dict[str, str] = {}
+            refused_texts: dict[str, str] = {}  # in the log, to see why (2026-12-21)
             for song in brief.songs:
                 got = by_stem.get(song.stem)
                 text = " ".join(str((got or {}).get("styles") or "").split())
@@ -1504,6 +1505,7 @@ class Director:
                     written[song.stem] = _new_lines(song, text, exclude)
                 else:
                     refused[song.stem] = problem
+                    refused_texts[song.stem] = text[:400]
             review = " ".join(str(reply.answer.get("review") or "").split())[:600]
             _store(brief.songs, written, refused,
                    {"model": reply.model or self.model, "at": self.clock.now().isoformat(),
@@ -1511,6 +1513,7 @@ class Director:
             self._log(what="song_prompts", key=key, ok=True, fallback=None,
                       model=reply.model or self.model, songs=len(brief.songs),
                       accepted=len(written), refused=refused,
+                      refused_texts=refused_texts,
                       seconds=round(time.monotonic() - began, 1), **call.spent())
         except Exception as exc:  # noqa: BLE001 - every failure keeps the template texts
             reason = _reason(exc)
