@@ -915,6 +915,7 @@ class Studio:
                 break
         length = run.get("length")
         return Brief(direction={
+            "subgenre": run.get("style"),
             "sub_style": STYLE_LABELS.get(str(run.get("style")), run.get("style")),
             "title": run.get("title"),
             "length_minutes": [round(s / 60) for s in length] if length else None,

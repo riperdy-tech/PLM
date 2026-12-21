@@ -140,3 +140,10 @@ Changes enacted at the engine level (`director.py`):
   plus at most 1 automatic repair call for refused/flagged stems.
 * **Tempo ceiling unchanged:** ADR-0048's `<= 96 BPM` cap remains strictly enforced (no
   raise to 102 BPM).
+* **Sub-style-scoped lanes (`_SUBSTYLE_LANES`, 2026-12-21 follow-up):** the 5 lanes are
+  now defined separately for each of the 9 focus sub-styles (resolved by canonical ID or
+  display label from `Brief.direction["subgenre"]` / `sub_style`), so different videos
+  keep distinct video-to-video identity and P2 per-sub-style learning while every single
+  playlist still rotates across 5 contrasting rhythm/bass/space/`Lyrics` arcs. Under a
+  winter/Christmas theme, `"christmas "` is prefixed onto each sub-style's own lane
+  openings.

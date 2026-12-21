@@ -646,7 +646,6 @@ _PLAYLIST_LANES: Final[tuple[dict[str, Any], ...]] = (
     {
         "lane": "future_garage_chill",
         "opening": "deep future garage",
-        "opening_themed": "christmas future garage",
         "rhythm": "shuffled 2-step or soft garage drums",
         "bass": "deep sine sub bass",
         "space": "wide warm hall reverb",
@@ -655,7 +654,6 @@ _PLAYLIST_LANES: Final[tuple[dict[str, Any], ...]] = (
     {
         "lane": "analog_synthwave_chill",
         "opening": "downtempo analog synthwave",
-        "opening_themed": "christmas analog chillwave",
         "rhythm": "crisp vintage drum machine, steady laid-back pulse",
         "bass": "warm analog synth bass",
         "space": "warm analog tape saturation",
@@ -664,33 +662,278 @@ _PLAYLIST_LANES: Final[tuple[dict[str, Any], ...]] = (
     {
         "lane": "ambient_space_synth",
         "opening": "ambient space electronica",
-        "opening_themed": "christmas ambient space synth",
         "rhythm": "ultra-sparse soft pulse",
         "bass": "slow warm sub drone",
         "space": "vast airy shimmer reverb",
         "hero_instruments": ("glassy synth arp", "harp", "soft string pad"),
+        "drumless_ok": True,
     },
     {
         "lane": "minimal_dub_pulse",
         "opening": "minimal dub electronica",
-        "opening_themed": "christmas minimal dub electronica",
         "rhythm": "tight muted kick and crisp micro-percussion",
         "bass": "round filtered dub bass",
         "space": "dry close-mic studio with subtle dub echo",
-        "hero_instruments": ("filtered dub chords", "muted synth stabs", "soft mallet synth"),
+        "hero_instruments": ("filtered dub chords", "muted synth stabs", "soft synth keys"),
     },
     {
         "lane": "electronic_jazz_chill",
         "opening": "warm electronic jazz chill",
-        "opening_themed": "christmas electronic jazz chill",
         "rhythm": "soft brushed kit or lazy breakbeat",
         "bass": "warm fretless or upright-style bass",
         "space": "intimate warm studio room",
         "hero_instruments": ("rhodes", "felt piano", "vibraphone"),
+        "drumless_ok": True,
     },
 )
-_DRUMLESS_LANE_PREF: Final = (2, 4, 1)
-"""Lane indices preferred for drumless tracks (ambient, jazz-chill, analog chillwave)."""
+
+def _lane(
+    lane: str,
+    opening: str,
+    rhythm: str,
+    bass: str,
+    space: str,
+    hero: tuple[str, ...],
+    *,
+    drumless_ok: bool = False,
+) -> dict[str, Any]:
+    return {
+        "lane": lane,
+        "opening": opening,
+        "rhythm": rhythm,
+        "bass": bass,
+        "space": space,
+        "hero_instruments": hero,
+        "drumless_ok": drumless_ok,
+    }
+
+
+_SUBSTYLE_LANES: Final[dict[str, tuple[dict[str, Any], ...]]] = {
+    "future_garage_focus": (
+        _lane("deep_future_garage", "deep future garage",
+              "shuffled 2-step soft garage drums", "deep sine sub bass",
+              "wide warm hall reverb", ("warm synth keys", "airy synth pad", "muted synth pluck")),
+        _lane("minimal_future_garage", "minimal future garage",
+              "sparse garage percussion, muted pulse", "filtered sub bass",
+              "dry close-mic studio with subtle dub echo",
+              ("filtered synth stabs", "muted synth pluck", "filtered pad")),
+        _lane("ambient_future_garage", "ambient future garage",
+              "ultra-sparse swung pulse", "slow warm sub drone",
+              "vast airy shimmer reverb", ("soft string pad", "harp", "granular pad"),
+              drumless_ok=True),
+        _lane("dub_future_garage", "dub future garage",
+              "soft two-step drums, half-time feel", "round sub bass",
+              "warm analog tape saturation",
+              ("tape delay wash", "filtered dub chords", "echo electric guitar"),
+              drumless_ok=True),
+        _lane("soulful_future_garage", "warm soulful future garage",
+              "swung soft garage drums", "soft round sub bass",
+              "intimate warm studio room", ("rhodes", "felt piano", "vibraphone"),
+              drumless_ok=True),
+    ),
+    "downtempo_synth": (
+        _lane("downtempo_analog_synth", "downtempo analog synth",
+              "downtempo electronic drums, steady pulse", "warm analog synth bass",
+              "warm analog tape saturation", ("analog poly synth", "soft analog pad")),
+        _lane("ambient_downtempo_synth", "ambient downtempo synth",
+              "ultra-sparse soft beat", "slow warm sub drone",
+              "vast airy shimmer reverb", ("string pad", "granular pad", "harp"),
+              drumless_ok=True),
+        _lane("dub_downtempo_synth", "dub downtempo synth",
+              "muted soft electronic drums", "round synth bass",
+              "dry close-mic studio with subtle dub echo",
+              ("filtered synth chords", "muted synth pluck", "chorus pad")),
+        _lane("warm_synth_lounge", "warm synth lounge",
+              "brushed drums, lazy groove", "fretless electric bass",
+              "intimate warm studio room", ("rhodes", "felt piano", "vibraphone"),
+              drumless_ok=True),
+        _lane("chillwave_downtempo_synth", "chillwave downtempo synth",
+              "soft electronic drums, laid-back pulse", "warm sub bass",
+              "wide warm hall reverb",
+              ("chorused electric guitar", "fm electric piano", "slow sweep pad"),
+              drumless_ok=True),
+    ),
+    "ambient_breakbeat": (
+        _lane("ambient_breakbeat_core", "ambient breakbeat",
+              "soft breakbeat drums, flowing groove", "soft round sub bass",
+              "wide warm hall reverb", ("ambient synth pad", "echo electric guitar")),
+        _lane("brushed_breakbeat_chill", "brushed breakbeat chill",
+              "brushed breakbeat drums", "muted electric bass",
+              "intimate warm studio room", ("felt piano", "soft rhodes", "vibraphone"),
+              drumless_ok=True),
+        _lane("dub_ambient_breakbeat", "dub ambient breakbeat",
+              "filtered breakbeat drums", "round synth bass",
+              "dry close-mic studio with subtle dub echo",
+              ("muted synth pluck", "granular pad", "tape delay wash")),
+        _lane("analog_tape_breakbeat", "analog tape breakbeat",
+              "lazy soft breaks", "warm sub bass",
+              "warm analog tape saturation",
+              ("soft analog lead", "slow chorus pad", "guitar harmonics"),
+              drumless_ok=True),
+        _lane("ambient_breakbeat_drift", "ambient breakbeat drift",
+              "ultra-sparse soft breakbeat", "slow warm sub drone",
+              "vast airy shimmer reverb",
+              ("shimmer pad", "soft string pad", "harp"), drumless_ok=True),
+    ),
+    "minimal_pulse": (
+        _lane("minimal_dub_electronica", "minimal dub electronica",
+              "muted kick pulse, crisp micro-percussion", "filtered sub bass",
+              "dry close-mic studio with subtle dub echo",
+              ("dub chord echo", "filtered pad", "muted synth pluck")),
+        _lane("minimal_pulse_electronica", "minimal pulse electronica",
+              "soft clicks and kick, hypnotic pulse", "round synth bass",
+              "clean dry studio space",
+              ("sequenced synth pluck", "sine pluck", "soft analog pad")),
+        _lane("warm_minimal_electronica", "warm minimal electronica",
+              "soft rimshot pulse", "warm sub bass",
+              "warm analog tape saturation", ("felt piano", "rhodes", "soft analog pad"),
+              drumless_ok=True),
+        _lane("minimal_mallet_electronica", "minimal mallet electronica",
+              "soft shaker percussion", "soft sine bass",
+              "intimate warm studio room",
+              ("vibraphone", "soft synth keys", "thin string pad"), drumless_ok=True),
+        _lane("minimal_ambient_electronica", "minimal ambient electronica",
+              "minimal electronic drums", "slow warm sub drone",
+              "vast airy shimmer reverb",
+              ("granular pad", "harp", "digital pad"), drumless_ok=True),
+    ),
+    "deep_work_chillstep": (
+        _lane("deep_chillstep", "deep chillstep",
+              "half-time soft drums", "smooth sub bass",
+              "wide warm hall reverb", ("lush synth pad", "soft pluck synth")),
+        _lane("brushed_chillstep", "brushed chillstep",
+              "half-time brushed drums", "warm sub bass",
+              "intimate warm studio room", ("felt piano", "rhodes", "vibraphone"),
+              drumless_ok=True),
+        _lane("ambient_chillstep", "ambient chillstep",
+              "sparse half-time kit", "deep sine bass",
+              "vast airy shimmer reverb", ("shimmer pad", "soft string pad", "harp"),
+              drumless_ok=True),
+        _lane("dub_chillstep", "dub chillstep",
+              "minimal electronic drums, spacious gaps", "round synth bass",
+              "dry close-mic studio with subtle dub echo",
+              ("filtered pad", "muted synth stabs", "glass pad")),
+        _lane("analog_chillstep", "analog chillstep",
+              "soft half-time electronic pulse", "warm sub bass",
+              "warm analog tape saturation",
+              ("ambient electric guitar swells", "granular pad", "warm glass keys"),
+              drumless_ok=True),
+    ),
+    "restrained_retro_future": (
+        _lane("downtempo_analog_retro", "downtempo analog retro synth",
+              "soft gated drums, steady pulse", "soft analog bass",
+              "warm analog tape saturation", ("analog poly synth", "chorus pad")),
+        _lane("retro_electric_piano", "retro electric piano synth",
+              "soft electronic drums", "round synth bass",
+              "intimate warm studio room", ("rhodes", "fm electric piano", "felt piano"),
+              drumless_ok=True),
+        _lane("arpeggiated_retro", "arpeggiated retro electronica",
+              "soft drum machine, crisp pulse", "soft synth bass",
+              "wide warm hall reverb",
+              ("warm analog arpeggio", "arpeggiated pluck synth", "lush string pad")),
+        _lane("ambient_retro_synth", "ambient retro synth",
+              "ultra-sparse retro pulse", "slow warm sub drone",
+              "vast airy shimmer reverb",
+              ("vintage string pad", "slow filter sweep pad", "harp"),
+              drumless_ok=True),
+        _lane("dub_retro_electronica", "dub retro electronica",
+              "muted retro drum machine", "warm sub bass",
+              "dry close-mic studio with subtle dub echo",
+              ("chorused electric guitar", "soft analog pad", "muted synth stabs"),
+              drumless_ok=True),
+    ),
+    "organic_electronic": (
+        _lane("organic_downtempo", "organic downtempo electronica",
+              "hand percussion, natural groove", "warm sub bass",
+              "intimate warm studio room", ("soft analog pad", "wooden mallet synth")),
+        _lane("acoustic_organic", "acoustic organic electronica",
+              "soft frame drum kit", "upright bass",
+              "warm natural room acoustics",
+              ("acoustic guitar harmonics", "felt piano", "harp"), drumless_ok=True),
+        _lane("ambient_organic", "ambient organic electronica",
+              "ultra-sparse brushed wood percussion", "soft acoustic bass",
+              "vast airy shimmer reverb", ("airy synth pad", "soft string pad", "vibraphone"),
+              drumless_ok=True),
+        _lane("organic_ambient_chill", "organic ambient chill",
+              "minimal natural pulse", "round synth bass",
+              "warm analog tape saturation",
+              ("granular pad", "rhodes", "warm reed pad"), drumless_ok=True),
+        _lane("organic_dub_electronica", "organic dub electronica",
+              "shaker and rim percussion", "warm sub bass",
+              "dry close-mic studio with subtle dub echo",
+              ("glass pad", "muted synth pluck", "acoustic guitar"), drumless_ok=True),
+    ),
+    "soft_cyber_electronica": (
+        _lane("soft_glitch_electronica", "soft glitch electronica",
+              "soft glitch percussion", "filtered sub bass",
+              "dry close-mic studio with subtle dub echo",
+              ("digital pad", "muted synth pluck")),
+        _lane("minimal_cyber_electronica", "minimal cyber electronica",
+              "clicky micro-beats", "soft fm bass",
+              "clean dry studio space",
+              ("crystal pluck synth", "glass mallet synth", "soft noise bed")),
+        _lane("cyber_electric_piano", "cyber electric piano chill",
+              "minimal electronic drums", "round synth bass",
+              "intimate warm studio room", ("rhodes", "fm electric piano", "felt piano"),
+              drumless_ok=True),
+        _lane("ambient_cyber_electronica", "ambient cyber electronica",
+              "ultra-sparse digital pulse", "slow warm sub drone",
+              "vast airy shimmer reverb", ("shimmer pad", "glass pad", "harp"),
+              drumless_ok=True),
+        _lane("warm_cyber_electronica", "warm cyber electronica",
+              "soft electronic drums", "warm sub bass",
+              "warm analog tape saturation",
+              ("granular pad", "vibraphone", "data stream pad"), drumless_ok=True),
+    ),
+    "piano_synth_concentration": (
+        _lane("ambient_piano_electronica", "ambient piano electronica",
+              "minimal electronic drums", "warm sub bass",
+              "wide warm hall reverb", ("felt piano", "soft synth pad")),
+        _lane("solo_ambient_piano", "solo ambient piano synth",
+              "ultra-sparse quiet pulse", "soft cello drone",
+              "intimate close studio room", ("upright piano", "felt piano resonance"),
+              drumless_ok=True),
+        _lane("brushed_piano_electronica", "brushed piano electronica",
+              "soft brushed kit", "bowed double bass",
+              "warm analog tape saturation",
+              ("soft grand piano", "rhodes", "vibraphone"), drumless_ok=True),
+        _lane("delayed_piano_electronica", "delayed piano electronica",
+              "gentle kick pulse", "soft synth bass",
+              "dry close-mic studio with subtle dub echo",
+              ("felt piano with delay", "granular pad", "muted synth pluck")),
+        _lane("cinematic_piano_electronica", "cinematic piano electronica",
+              "ultra-sparse soft pulse", "slow warm sub drone",
+              "vast airy shimmer reverb",
+              ("slow string swells", "shimmer pad", "harp"), drumless_ok=True),
+    ),
+}
+
+_SUBSTYLE_ALIASES: Final[dict[str, str]] = {
+    "future garage": "future_garage_focus",
+    "soft cyber electronica": "soft_cyber_electronica",
+    "minimal pulse": "minimal_pulse",
+    "ambient breakbeat": "ambient_breakbeat",
+    "downtempo synth": "downtempo_synth",
+    "deep-work chillstep": "deep_work_chillstep",
+    "deep work chillstep": "deep_work_chillstep",
+    "restrained retro-future": "restrained_retro_future",
+    "restrained retro future": "restrained_retro_future",
+    "organic electronic": "organic_electronic",
+    "piano & synth concentration": "piano_synth_concentration",
+    "piano synth concentration": "piano_synth_concentration",
+}
+
+
+def _resolve_substyle(subgenre: str | None) -> str | None:
+    if not subgenre:
+        return None
+    norm = " ".join(str(subgenre).strip().lower().split())
+    if norm in _SUBSTYLE_LANES:
+        return norm
+    underscored = norm.replace(" ", "_").replace("-", "_")
+    if underscored in _SUBSTYLE_LANES:
+        return underscored
+    return _SUBSTYLE_ALIASES.get(norm)
 
 _LYRICS_ARCS: Final[tuple[tuple[str, str], ...]] = (
     ("slow_build_swell", "[Intro] -> [Build] -> [Warm Swell] -> [Break] -> [Outro]"),
@@ -715,9 +958,20 @@ def _bell_options(song: Song) -> tuple[str, ...]:
     return tuple(opts)
 
 
-def playlist_blueprint(songs: Sequence[Song], *, theme: str = "") -> list[dict[str, Any]]:
-    """Deterministically assign each song a contrasting sonic lane, space, lyrics arc,
-    and (under a winter/Christmas theme) bell vs. warm-harmony role."""
+def playlist_blueprint(
+    songs: Sequence[Song],
+    *,
+    theme: str = "",
+    subgenre: str | None = None,
+) -> list[dict[str, Any]]:
+    """Deterministically assign each song a contrasting sonic lane (scoped to the video's
+    ``subgenre`` so videos stay distinct), space, lyrics arc, and (under a
+    winter/Christmas theme) bell vs. warm-harmony role."""
+    resolved = _resolve_substyle(subgenre)
+    lanes = _SUBSTYLE_LANES.get(resolved, _PLAYLIST_LANES) if resolved else _PLAYLIST_LANES
+    drumless_pref = tuple(i for i, ln in enumerate(lanes) if ln.get("drumless_ok")) or tuple(
+        range(len(lanes))
+    )
     themed = bool(seasonal_sounds(theme))
     has_bell_tpl = [bool(_SEASONAL_SOUND.search(_without_chops(s.text))) for s in songs]
     # ~35% warm-harmony (no bells) for ear relief when batch has >=3 songs.
@@ -738,15 +992,15 @@ def playlist_blueprint(songs: Sequence[Song], *, theme: str = "") -> list[dict[s
         drumless = "percussion" in str(song.exclude or "").lower()
         if drumless:
             lane_idx = next(
-                (p for p in _DRUMLESS_LANE_PREF if p != prev_lane),
-                _DRUMLESS_LANE_PREF[idx % len(_DRUMLESS_LANE_PREF)],
+                (p for p in drumless_pref if p != prev_lane),
+                drumless_pref[idx % len(drumless_pref)],
             )
         else:
-            lane_idx = idx % len(_PLAYLIST_LANES)
+            lane_idx = idx % len(lanes)
             if lane_idx == prev_lane:
-                lane_idx = (lane_idx + 1) % len(_PLAYLIST_LANES)
+                lane_idx = (lane_idx + 1) % len(lanes)
         prev_lane = lane_idx
-        lane = _PLAYLIST_LANES[lane_idx]
+        lane = lanes[lane_idx]
 
         arc_idx = (idx + idx // len(_LYRICS_ARCS)) % len(_LYRICS_ARCS)
         if arc_idx == prev_arc:
@@ -754,10 +1008,14 @@ def playlist_blueprint(songs: Sequence[Song], *, theme: str = "") -> list[dict[s
         prev_arc = arc_idx
         arc_name, arc_template = _LYRICS_ARCS[arc_idx]
 
+        opening = str(lane["opening"])
+        if themed and not _WINTER_THEME.search(opening):
+            opening = f"christmas {opening}"
+
         bp: dict[str, Any] = {
             "slot": idx + 1,
             "lane": lane["lane"],
-            "opening_style": lane["opening_themed"] if themed else lane["opening"],
+            "opening_style": opening,
             "rhythm": ("free-time (no drums, no percussion, no sleigh bells)"
                        if drumless else lane["rhythm"]),
             "bass": lane["bass"],
@@ -1927,10 +2185,14 @@ class Director:
             theme = str(brief.context.get("theme") or "")
             templates = [_without_chops(song.text) for song in brief.songs]
             seasonal = seasonal_sounds(theme)
+            subgenre = str(brief.direction.get("subgenre")
+                           or brief.direction.get("sub_style") or "")
             blueprints = {
                 s.stem: bp
                 for s, bp in zip(
-                    brief.songs, playlist_blueprint(brief.songs, theme=theme), strict=True
+                    brief.songs,
+                    playlist_blueprint(brief.songs, theme=theme, subgenre=subgenre),
+                    strict=True,
                 )
             }
             written: dict[str, list[str]] = {}

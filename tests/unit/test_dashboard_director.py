@@ -366,6 +366,41 @@ def test_album_variety_problems_flags_excess_repetition() -> None:
     assert len(flagged) >= 1 and any("warm cozy holiday reverb" in r for r in flagged.values())
 
 
+def test_substyle_lanes_keep_videos_distinct_across_all_nine_substyles() -> None:
+    songs = _fake_songs(10, drumless_indices=(2, 6))
+    substyles = (
+        ("future_garage_focus", "Future garage"),
+        ("downtempo_synth", "Downtempo synth"),
+        ("ambient_breakbeat", "Ambient breakbeat"),
+        ("minimal_pulse", "Minimal pulse"),
+        ("deep_work_chillstep", "Deep-work chillstep"),
+        ("restrained_retro_future", "Restrained retro-future"),
+        ("organic_electronic", "Organic electronic"),
+        ("soft_cyber_electronica", "Soft cyber electronica"),
+        ("piano_synth_concentration", "Piano & synth concentration"),
+    )
+    lane_openings: dict[str, set[str]] = {}
+    for canonical, label in substyles:
+        by_id = playlist_blueprint(songs, subgenre=canonical)
+        by_label = playlist_blueprint(songs, subgenre=label)
+        assert by_id == by_label
+        openings = {bp["opening_style"] for bp in by_id}
+        assert len(openings) == 5
+        assert all("christmas" not in op.lower() for op in openings)
+        assert all("bell_role" not in bp for bp in by_id)
+        assert all(by_id[i]["lane"] != by_id[i - 1]["lane"] for i in range(1, len(by_id)))
+        lane_openings[canonical] = openings
+        # Themed run prefixes christmas onto this sub-style's own lanes
+        themed = playlist_blueprint(songs, theme="Christmas", subgenre=canonical)
+        assert all(bp["opening_style"].startswith("christmas ") for bp in themed)
+        assert any(bp["bell_role"] == "warm_harmony" for bp in themed)
+        assert any(bp["bell_role"] == "bell" for bp in themed)
+    # Different sub-styles have zero overlapping opening lane tags
+    assert lane_openings["ambient_breakbeat"].isdisjoint(lane_openings["downtempo_synth"])
+    assert lane_openings["ambient_breakbeat"].isdisjoint(lane_openings["organic_electronic"])
+    assert lane_openings["downtempo_synth"].isdisjoint(lane_openings["organic_electronic"])
+
+
 def test_claudes_exclude_starts_with_the_vocal_items() -> None:
     assert exclude_text("harsh lead synth, Vocals, EDM drop", "vocals, singing, choir") == (
         "vocals, singing, choir, harsh lead synth, EDM drop")
