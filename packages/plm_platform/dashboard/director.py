@@ -320,6 +320,10 @@ def instruments_named(text: str) -> set[str]:
 SEASONAL_SOUNDS: Final = ("celesta", "celeste", "glockenspiel", "music box")
 """The soft bell sounds a winter or Christmas theme lets a song add, one per song (owner
 2026-12-21: "subtle festive": the deep-focus sound stays, one seasonal colour per song)."""
+_SEASONAL_SOUND: Final = re.compile(
+    r"\b(?:celesta|celeste|glockenspiel|music[\s-]?box(?:es)?|sleigh[\s-]?bells?|"
+    r"chimes?)\b", re.IGNORECASE)
+"""What counts as the song's seasonal sound (a sleigh-bell shimmer or a chime too)."""
 _WINTER_THEME: Final = re.compile(
     r"christmas|xmas|holiday|festive|winter|snow|year[\s-]?end|new\s+year", re.IGNORECASE)
 
@@ -417,8 +421,8 @@ def styles_problem(text: str, facts: Facts, *, box: str = "Styles",
     """Why Claude's Styles (or Prompt) text cannot be used, or ``None``. ``box``: the
     song's box (``Styles`` for Suno, ``Prompt`` for Flow Music); ``templates``: this
     video's template texts, whose instruments are the only ones a text may name;
-    ``seasonal``: the owner's theme's sounds (:func:`seasonal_sounds`), of which a text
-    may add one."""
+    ``seasonal``: the owner's theme's sounds (:func:`seasonal_sounds`): a text has one
+    seasonal sound and adds at most one of these."""
     if len(text) > TEXT_LIMIT:
         return f"is more than {TEXT_LIMIT} characters ({len(text)})"
     if not text.strip():
@@ -444,6 +448,9 @@ def styles_problem(text: str, facts: Facts, *, box: str = "Styles",
         if len(festive) > 1:
             return (f"names {festive[0]!r} and {festive[1]!r}: at most one seasonal sound "
                     "per song")
+    if seasonal and not _SEASONAL_SOUND.search(text):  # owner 2026-12-21: every song
+        return ("has no soft seasonal sound (the theme asks for one in every song: "
+                "celesta, glockenspiel, music box or sleigh bells)")
     vocal = _VOCAL_WORD.search(_VOCAL_NEGATED.sub(" ", text))
     if vocal:
         return f"names a vocal part ({vocal.group(0)!r})"
@@ -873,8 +880,9 @@ SONGS_SYSTEM: Final = (
     "(\"clean soft glow\").\n"
     "OWNER THEME (only when the request gives one): keep the deep-focus sound and let "
     "the theme show as colour: warmer, glowing texture words and, for a winter, Christmas "
-    "or year-end theme, at most one soft seasonal sound per song (celesta, glockenspiel or "
-    "music box, or a faint sleigh-bell shimmer), set back with the pad, never the lead; "
+    "or year-end theme, exactly one soft seasonal sound in every song (celesta, "
+    "glockenspiel or music box, or a faint sleigh-bell shimmer), set back with the pad, "
+    "never the lead; a winter word alone (frost, snow) is not enough; "
     "never a carol, a known melody or a festive lead.\n"
     f"EXCLUDE (Styles box only): at most {EXCLUDE_MAX} short items as plain words, "
     "starting \"vocals, singing, choir\"; for a song whose template excludes drums add "

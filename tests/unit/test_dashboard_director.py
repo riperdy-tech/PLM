@@ -148,6 +148,11 @@ def test_a_winter_theme_lets_a_song_add_one_soft_bell_sound() -> None:
     two = "deep chillstep, warm pads, celesta, soft glockenspiel, instrumental"
     assert "one seasonal" in str(styles_problem(two, FACTS, templates=templates,
                                                 seasonal=seasonal))
+    plain = "deep chillstep, calm, warm pads, frosted reverb tails, instrumental"
+    assert "seasonal sound" in str(styles_problem(plain, FACTS, templates=templates,
+                                                   seasonal=seasonal))
+    sleigh = "deep chillstep, calm, warm pads, faint sleigh-bell shimmer, instrumental"
+    assert styles_problem(sleigh, FACTS, templates=templates, seasonal=seasonal) is None
     trumpet = "deep chillstep, warm pads, soft trumpet, instrumental"
     assert "trumpet" in str(styles_problem(trumpet, FACTS, templates=templates,
                                            seasonal=seasonal))
