@@ -108,3 +108,35 @@ Changes enacted at the engine level:
   * `WINTER_SCENE`, `ART_SYSTEM`, and `theme_problem` require both a prominent warm
     Christmas cue (lit decorated tree, string lights, garland, ornaments, or fireplace)
     and warm/golden/amber/cozy lighting — cold or dark holiday scenes are refused.
+
+## Amendment 3 (2026-12-21): 5-lane playlist variety blueprint, diversity gate, and 2×10 chunking
+
+Listening across all 20 songs of Project #24 showed low playlist-level variety: 14/20
+opened with `christmas future garage`, 6/20 with `future garage christmas`, 20/20 used
+sub bass + bells, 12/20 reused `warm cozy holiday reverb`, and 19/20 shared one
+Verse/Chorus/Bridge skeleton.
+
+Changes enacted at the engine level (`director.py`):
+
+* **5-lane deterministic blueprint (`playlist_blueprint`):** rotates every song across 5
+  cohesive deep-focus electronic lanes (no back-to-back lane repeats), alternating dry
+  close-mic, tape saturation, dub echo, intimate room, and wide hall spaces:
+  `future_garage_chill`, `analog_synthwave_chill`, `ambient_space_synth`,
+  `minimal_dub_pulse`, and `electronic_jazz_chill`.
+* **Lane instruments (`LANE_INSTRUMENTS`):** `rhodes`, `piano`, `vibraphone`, `harp`,
+  `guitar`, `organ` are allowed across lanes; novelty instruments (`trumpet`, `pan flute`,
+  `saxophone`, `banjo`, etc.) remain blocked.
+* **Bell ear-relief split (winter/Christmas theme):** ~65% of tracks carry 1–2 festive
+  bells (`bell_role: "bell"`); ~35% carry zero bells (`bell_role: "warm_harmony"`,
+  enforced via `require_bell=False`) using warm holiday chords, Rhodes/piano, soft
+  strings, or harp instead.
+* **5 distinct `Lyrics` arrangement arcs (`_LYRICS_ARCS`):** rotated with no adjacent
+  repeats so tracks stop reusing one boilerplate `[Bridge: ...]` shape.
+* **Playlist-level diversity gate (`album_variety_problems`):** enforces no adjacent
+  duplicate opening genres, max 25% share per opening genre, max 30% share per repeated
+  non-exempt tag, and max 40% share per `Lyrics` section sequence.
+* **Chunked generation + repair:** `BATCH_SIZE = 10` splits 20-song albums into 2×10
+  calls passing previously accepted songs (`already_in_this_album`) to later batches,
+  plus at most 1 automatic repair call for refused/flagged stems.
+* **Tempo ceiling unchanged:** ADR-0048's `<= 96 BPM` cap remains strictly enforced (no
+  raise to 102 BPM).

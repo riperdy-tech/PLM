@@ -23,6 +23,8 @@ from plm_platform.dashboard.director import (
     DirectorUnavailable,
     Facts,
     Reply,
+    Song,
+    album_variety_problems,
     art_job_open,
     art_problem,
     claude_argv,
@@ -31,6 +33,7 @@ from plm_platform.dashboard.director import (
     exclude_text,
     lyrics_problem,
     parse_cli_output,
+    playlist_blueprint,
     seasonal_sounds,
     styles_problem,
     waiting_songs,
@@ -178,7 +181,8 @@ def test_the_song_request_carries_the_owners_theme(tmp_path: Path) -> None:
     studio.director.remember_run_theme("wf_1", "Christmas / year-end")
     stems = [s.stem for s in waiting_songs([music], ["trk_1"])]
     festive = f"christmas {GOOD}".replace("soft analog pluck", "soft analog pluck, music box")
-    runner.answer = _answer(stems, [festive, f"christmas {GOOD}"])
+    festive_2 = f"christmas {GOOD}".replace("soft analog pluck", "soft analog pluck, celesta")
+    runner.answer = _answer(stems, [festive, festive_2])
     studio.projects()
     (call,) = runner.calls
     assert "Christmas / year-end" in call["prompt"] and "OWNER THEME" in call["system"]
@@ -270,6 +274,96 @@ def test_lyrics_problem_enforces_bracket_only_evolving_structure() -> None:
     assert "song without drums" in str(lyrics_problem(
         "[Intro: airy synth pad]\n[Verse: soft sleigh bells]\n"
         "[Bridge: chord shift]\n[Outro: fade]", drumless=True))
+
+
+def _fake_songs(n: int, *, drumless_indices: tuple[int, ...] = ()) -> list[Song]:
+    out = []
+    for i in range(n):
+        excl = "vocals, singing, choir, drums, percussion" if i in drumless_indices else "vocals, singing, choir"
+        out.append(Song(
+            stem=f"trk_{i:02d}-v1",
+            code="v1",
+            sheet=Path(f"trk_{i:02d}.prompts.txt"),
+            record=Path(f"trk_{i:02d}.songs.json"),
+            field="Styles",
+            text="deep future garage, focused, 88 BPM, D minor, warm sub bass, soft pad, instrumental",
+            exclude=excl,
+            lines=("Styles (80 characters; paste all of it into Styles):",
+                   "deep future garage, focused, 88 BPM, D minor, warm sub bass, soft pad, instrumental",
+                   f"Exclude styles: {excl}"),
+            facts=Facts(bpm=88, key="D minor" if i % 2 == 0 else "F major",
+                        moods=("focused", "calm"), seconds=180, instrumental=True),
+        ))
+    return out
+
+
+def test_playlist_blueprint_rotates_lanes_arcs_and_bell_relief() -> None:
+    songs = _fake_songs(20, drumless_indices=(3, 8, 14))
+    bps = playlist_blueprint(songs, theme="Christmas, year end")
+    assert len(bps) == 20
+    lanes = [bp["lane"] for bp in bps]
+    assert len(set(lanes)) == 5
+    assert all(lanes[i] != lanes[i - 1] for i in range(1, len(lanes)))
+    arcs = [bp["lyrics_arc"] for bp in bps]
+    assert len(set(arcs)) == 5
+    assert all(arcs[i] != arcs[i - 1] for i in range(1, len(arcs)))
+    warm = [bp for bp in bps if bp["bell_role"] == "warm_harmony"]
+    bell = [bp for bp in bps if bp["bell_role"] == "bell"]
+    assert 6 <= len(warm) <= 8 and len(warm) + len(bell) == 20
+    for idx in (3, 8, 14):
+        assert bps[idx]["drumless"] is True
+        assert "no drums" in bps[idx]["rhythm"]
+        if bps[idx]["bell_role"] == "bell":
+            assert bps[idx]["suggested_bell"] != "sleigh bells"
+
+
+def test_warm_harmony_slot_refuses_bells_and_accepts_warm_christmas_keys() -> None:
+    seasonal = seasonal_sounds("Christmas, year end")
+    templates = ["deep future garage, focused, warm sub bass, soft pad, instrumental"]
+    no_bell = ("christmas electronic jazz chill, warm holiday chords, focused, 84 BPM, "
+               "D minor, warm rhodes, felt piano, soft string pad, intimate studio room, "
+               "instrumental")
+    assert styles_problem(no_bell, FACTS, templates=templates, seasonal=seasonal,
+                          require_bell=False) is None
+    with_bell = ("christmas electronic jazz chill, focused, 88 BPM, D minor, warm rhodes, "
+                 "faint celesta, instrumental")
+    assert "warm-harmony slot" in str(styles_problem(
+        with_bell, FACTS, templates=templates, seasonal=seasonal, require_bell=False))
+    # Novelty instrument stays blocked.
+    assert "trumpet" in str(styles_problem(
+        "christmas electronic jazz chill, warm holiday chords, trumpet, instrumental",
+        FACTS, templates=templates, seasonal=seasonal, require_bell=False))
+
+
+def test_album_variety_problems_flags_excess_repetition() -> None:
+    openings = ["christmas future garage", "christmas analog chillwave",
+                "christmas ambient space synth", "christmas minimal dub electronica",
+                "christmas electronic jazz chill"]
+    arcs = [
+        "[Intro: a]\n[Build: b]\n[Warm Swell: c]\n[Break: d]\n[Outro: e]",
+        "[Intro: a]\n[Groove A: b]\n[Breakdown: c]\n[Groove B: d]\n[Outro: e]",
+        "[Solo Intro: a]\n[Verse: b]\n[Chorus: c]\n[Bridge: d]\n[Solo Outro: e]",
+        "[Opening Movement: a]\n[Development: b]\n[Harmonic Shift: c]\n[Fade Out: d]",
+    ]
+    good = [
+        (f"s{i}", f"{openings[i % 5]}, space_{i // 3}, inst_{i % 6}, instrumental", arcs[i % 4])
+        for i in range(20)
+    ]
+    assert album_variety_problems(good) == {}
+
+    # Adjacent duplicate opening genre
+    adj = list(good)
+    adj[1] = ("s1", f"{openings[0]}, space_x, inst_x, instrumental", arcs[1])
+    assert "previous song" in str(album_variety_problems(adj).get("s1"))
+
+    # Repeated exact phrase > 30% (max 6 of 20)
+    same_rev = [
+        (f"s{i}", f"{openings[i % 5]}, warm cozy holiday reverb, inst_{i % 6}, instrumental",
+         arcs[i % 4])
+        for i in range(20)
+    ]
+    flagged = album_variety_problems(same_rev)
+    assert len(flagged) >= 1 and any("warm cozy holiday reverb" in r for r in flagged.values())
 
 
 def test_claudes_exclude_starts_with_the_vocal_items() -> None:

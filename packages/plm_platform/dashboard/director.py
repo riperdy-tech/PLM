@@ -70,6 +70,7 @@ from ..clock import Clock, SystemClock
 from ..dotenv import load_env_file
 
 __all__ = [
+    "LANE_INSTRUMENTS",
     "TRANSIENT",
     "ArtBrief",
     "ArtVariant",
@@ -80,6 +81,7 @@ __all__ = [
     "Facts",
     "Reply",
     "Song",
+    "album_variety_problems",
     "art_job_open",
     "art_problem",
     "brief_schema",
@@ -95,6 +97,7 @@ __all__ = [
     "latest_reflection",
     "lyrics_problem",
     "parse_cli_output",
+    "playlist_blueprint",
     "recent_art",
     "recorded_prompts",
     "reflection_for",
@@ -318,8 +321,13 @@ def instruments_named(text: str) -> set[str]:
     return {found.group(1).lower() for found in _NOVELTY_WORD.finditer(text)}
 
 
+BATCH_SIZE: Final = 10
+"""Songs sent to Claude per request (chunking 20 songs into 2x10 improves variety and
+prevents timeouts)."""
+LANE_INSTRUMENTS: Final = ("rhodes", "piano", "vibraphone", "harp", "guitar", "organ")
+"""Core warm/electronic instruments shared across the 5 contrasting playlist lanes."""
 SEASONAL_SOUNDS: Final = ("celesta", "celeste", "glockenspiel", "music box",
-                           "rhodes", "piano", "vibraphone", "harp", "organ")
+                           *LANE_INSTRUMENTS)
 """Warm holiday keys and bell sounds a winter or Christmas theme lets a song add (owner
 2026-12-21 pivot: Christmas-first base cooked in our futuristic chill electronic style)."""
 _SEASONAL_SOUND: Final = re.compile(
@@ -447,13 +455,15 @@ def _artist_problem(text: str) -> str | None:
 
 def styles_problem(text: str, facts: Facts, *, box: str = "Styles",
                    templates: Sequence[str] = (), seasonal: Sequence[str] = (),
-                   drumless: bool = False) -> str | None:
+                   drumless: bool = False,
+                   require_bell: bool | None = None) -> str | None:
     """Why Claude's Styles (or Prompt) text cannot be used, or ``None``. ``box``: the
     song's box (``Styles`` for Suno, ``Prompt`` for Flow Music); ``templates``: this
-    video's template texts, whose instruments are the only ones a text may name;
-    ``seasonal``: the owner's theme's sounds (:func:`seasonal_sounds`): a text has one
-    seasonal sound and adds at most one of these; ``drumless``: the song excludes drums
-    and percussion."""
+    video's template texts, whose instruments (plus :data:`LANE_INSTRUMENTS`) are the
+    only ones a text may name; ``seasonal``: the owner's theme's sounds
+    (:func:`seasonal_sounds`); ``drumless``: the song excludes drums and percussion;
+    ``require_bell``: ``False`` for a warm-harmony relief slot (no bells), ``True`` or
+    ``None`` for 1 to 2 bell sounds when ``seasonal`` is active."""
     if len(text) > TEXT_LIMIT:
         return f"is more than {TEXT_LIMIT} characters ({len(text)})"
     if not text.strip():
@@ -469,7 +479,8 @@ def styles_problem(text: str, facts: Facts, *, box: str = "Styles",
         if not _ENDS_INSTRUMENTAL.search(text):
             return "does not end with instrumental"
     if templates:
-        allowed_instruments = set().union(*(instruments_named(t) for t in templates))
+        allowed_instruments = (set().union(*(instruments_named(t) for t in templates))
+                               | set(LANE_INSTRUMENTS))
         added = instruments_named(text) - allowed_instruments
         foreign = sorted(added - set(seasonal))
         if foreign:
@@ -480,18 +491,24 @@ def styles_problem(text: str, facts: Facts, *, box: str = "Styles",
             return ("does not open with the theme (put Christmas/holiday/winter in the "
                     "first 120 characters so the theme is the base ingredient)")
         sounds = [m.group(0).lower() for m in _SEASONAL_SOUND.finditer(text)]
-        if not sounds:  # owner 2026-12-21: every song
-            return ("has no soft seasonal sound (the theme asks for 1 or 2 bell sounds "
-                    "in every song: celesta, glockenspiel, music box or sleigh bells)")
-        if len(sounds) > 2:
-            return f"has {len(sounds)} bell sounds ({', '.join(sounds)}): keep at most 2"
-        bell = _PERCUSSIVE_BELL.search(text) if drumless else None
-        if bell:
-            return (f"names {bell.group(0)!r} in a song without drums: Suno hears it as "
-                    "percussion (use celesta or glockenspiel)")
-        if _MUSIC_BOX.search(text) and "major" in (facts.key or "").lower():
-            return ("names a music box in a major key: it drifts into a lullaby (use "
-                    "celesta or glockenspiel)")
+        if require_bell is False:
+            if sounds:
+                return (f"names {sounds[0]!r} on a warm-harmony slot (leave bells out here "
+                        "and carry the theme with warm holiday chords, piano, rhodes, "
+                        "strings or harp)")
+        else:
+            if not sounds:  # owner 2026-12-21: bell slots carry 1 or 2 bell sounds
+                return ("has no soft seasonal sound (the theme asks for 1 or 2 bell sounds "
+                        "in this song: celesta, glockenspiel, music box or sleigh bells)")
+            if len(sounds) > 2:
+                return f"has {len(sounds)} bell sounds ({', '.join(sounds)}): keep at most 2"
+            bell = _PERCUSSIVE_BELL.search(text) if drumless else None
+            if bell:
+                return (f"names {bell.group(0)!r} in a song without drums: Suno hears it as "
+                        "percussion (use celesta or glockenspiel)")
+            if _MUSIC_BOX.search(text) and "major" in (facts.key or "").lower():
+                return ("names a music box in a major key: it drifts into a lullaby (use "
+                        "celesta or glockenspiel)")
     if _CHOPS.search(text):
         return ("names synth chops: Suno turns them into vocal snippets (use soft muted "
                 "plucks or filtered stabs)")
@@ -621,6 +638,218 @@ def lyrics_problem(text: str, *, drumless: bool = False) -> str | None:
         if drum:
             return f"Lyrics names {drum.group(0)!r} in a song without drums"
     return None
+
+
+# -- playlist-level variety blueprint & gate -------------------------------------------------
+
+_PLAYLIST_LANES: Final[tuple[dict[str, Any], ...]] = (
+    {
+        "lane": "future_garage_chill",
+        "opening": "deep future garage",
+        "opening_themed": "christmas future garage",
+        "rhythm": "shuffled 2-step or soft garage drums",
+        "bass": "deep sine sub bass",
+        "space": "wide warm hall reverb",
+        "hero_instruments": ("warm synth keys", "soft analog pad", "muted synth pluck"),
+    },
+    {
+        "lane": "analog_synthwave_chill",
+        "opening": "downtempo analog synthwave",
+        "opening_themed": "christmas analog chillwave",
+        "rhythm": "crisp vintage drum machine, steady laid-back pulse",
+        "bass": "warm analog synth bass",
+        "space": "warm analog tape saturation",
+        "hero_instruments": ("analog poly synth", "chorused electric guitar", "fm electric piano"),
+    },
+    {
+        "lane": "ambient_space_synth",
+        "opening": "ambient space electronica",
+        "opening_themed": "christmas ambient space synth",
+        "rhythm": "ultra-sparse soft pulse",
+        "bass": "slow warm sub drone",
+        "space": "vast airy shimmer reverb",
+        "hero_instruments": ("glassy synth arp", "harp", "soft string pad"),
+    },
+    {
+        "lane": "minimal_dub_pulse",
+        "opening": "minimal dub electronica",
+        "opening_themed": "christmas minimal dub electronica",
+        "rhythm": "tight muted kick and crisp micro-percussion",
+        "bass": "round filtered dub bass",
+        "space": "dry close-mic studio with subtle dub echo",
+        "hero_instruments": ("filtered dub chords", "muted synth stabs", "soft mallet synth"),
+    },
+    {
+        "lane": "electronic_jazz_chill",
+        "opening": "warm electronic jazz chill",
+        "opening_themed": "christmas electronic jazz chill",
+        "rhythm": "soft brushed kit or lazy breakbeat",
+        "bass": "warm fretless or upright-style bass",
+        "space": "intimate warm studio room",
+        "hero_instruments": ("rhodes", "felt piano", "vibraphone"),
+    },
+)
+_DRUMLESS_LANE_PREF: Final = (2, 4, 1)
+"""Lane indices preferred for drumless tracks (ambient, jazz-chill, analog chillwave)."""
+
+_LYRICS_ARCS: Final[tuple[tuple[str, str], ...]] = (
+    ("slow_build_swell", "[Intro] -> [Build] -> [Warm Swell] -> [Break] -> [Outro]"),
+    ("groove_breakdown_return", "[Intro] -> [Groove A] -> [Breakdown] -> [Groove B] -> [Outro]"),
+    ("solo_to_full_to_solo", "[Solo Intro] -> [Verse] -> [Chorus] -> [Bridge] -> [Solo Outro]"),
+    ("classic_ab_lift", "[Intro] -> [Verse] -> [Chorus] -> [Bridge] -> [Verse] -> [Outro]"),
+    ("two_movement_drift",
+     "[Opening Movement] -> [Development] -> [Harmonic Shift] -> [Second Movement] -> [Fade Out]"),
+)
+
+_EXEMPT_REPEAT_TAGS: Final = frozenset({"instrumental", *MOODS})
+
+
+def _bell_options(song: Song) -> tuple[str, ...]:
+    drumless = "percussion" in str(song.exclude or "").lower()
+    major = "major" in (song.facts.key or "").lower()
+    opts = ["celesta", "glockenspiel"]
+    if not drumless:
+        opts.append("sleigh bells")
+    if not major:
+        opts.append("music box")
+    return tuple(opts)
+
+
+def playlist_blueprint(songs: Sequence[Song], *, theme: str = "") -> list[dict[str, Any]]:
+    """Deterministically assign each song a contrasting sonic lane, space, lyrics arc,
+    and (under a winter/Christmas theme) bell vs. warm-harmony role."""
+    themed = bool(seasonal_sounds(theme))
+    has_bell_tpl = [bool(_SEASONAL_SOUND.search(_without_chops(s.text))) for s in songs]
+    # ~35% warm-harmony (no bells) for ear relief when batch has >=3 songs.
+    warm_slots: set[int] = set()
+    if themed and len(songs) >= 3:
+        target = max(1, round(len(songs) * 0.35))
+        candidates = [i for i in range(len(songs)) if i % 3 == 2 and not has_bell_tpl[i]]
+        if len(candidates) < target:
+            candidates += [i for i in range(len(songs))
+                           if i not in candidates and not has_bell_tpl[i]]
+        warm_slots = set(candidates[:target])
+
+    out: list[dict[str, Any]] = []
+    prev_lane = -1
+    prev_arc = -1
+    bell_idx = 0
+    for idx, song in enumerate(songs):
+        drumless = "percussion" in str(song.exclude or "").lower()
+        if drumless:
+            lane_idx = next(
+                (p for p in _DRUMLESS_LANE_PREF if p != prev_lane),
+                _DRUMLESS_LANE_PREF[idx % len(_DRUMLESS_LANE_PREF)],
+            )
+        else:
+            lane_idx = idx % len(_PLAYLIST_LANES)
+            if lane_idx == prev_lane:
+                lane_idx = (lane_idx + 1) % len(_PLAYLIST_LANES)
+        prev_lane = lane_idx
+        lane = _PLAYLIST_LANES[lane_idx]
+
+        arc_idx = (idx + idx // len(_LYRICS_ARCS)) % len(_LYRICS_ARCS)
+        if arc_idx == prev_arc:
+            arc_idx = (arc_idx + 1) % len(_LYRICS_ARCS)
+        prev_arc = arc_idx
+        arc_name, arc_template = _LYRICS_ARCS[arc_idx]
+
+        bp: dict[str, Any] = {
+            "slot": idx + 1,
+            "lane": lane["lane"],
+            "opening_style": lane["opening_themed"] if themed else lane["opening"],
+            "rhythm": ("free-time (no drums, no percussion, no sleigh bells)"
+                       if drumless else lane["rhythm"]),
+            "bass": lane["bass"],
+            "space": lane["space"],
+            "hero_instruments": list(lane["hero_instruments"]),
+            "lyrics_arc": f"{arc_name}: {arc_template}",
+            "drumless": drumless,
+        }
+        if themed:
+            if idx in warm_slots:
+                bp["bell_role"] = "warm_harmony"
+                bp["bell_note"] = ("NO bells in this song: carry Christmas via warm holiday "
+                                   "jazz-synth chords, felt piano/rhodes, soft strings or harp.")
+            else:
+                opts = _bell_options(song)
+                chosen = opts[bell_idx % len(opts)]
+                bell_idx += 1
+                bp["bell_role"] = "bell"
+                bp["suggested_bell"] = chosen
+        out.append(bp)
+    return out
+
+
+def _lyrics_arc_key(lyrics: str | None) -> str:
+    if not lyrics:
+        return ""
+    names = []
+    for raw in lyrics.splitlines():
+        m = _SECTION_NAME.match(raw.strip())
+        if m:
+            names.append(" ".join(m.group(1).lower().split()))
+    return "|".join(names)
+
+
+def album_variety_problems(
+    items: Sequence[tuple[str, str, str | None]],
+) -> dict[str, str]:
+    """Flag excess repetition across an ordered batch of ``(stem, styles, lyrics)``.
+
+    Leaves batches smaller than 4 untouched. Walks in playlist order and flags only the
+    offending excess songs so earlier valid songs remain intact.
+    """
+    n = len(items)
+    if n < 4:
+        return {}
+    max_opening = max(2, n // 4)
+    max_tag = max(2, (n * 3) // 10)
+    max_arc = max(2, (n * 2) // 5)
+    opening_counts: dict[str, int] = {}
+    tag_counts: dict[str, int] = {}
+    arc_counts: dict[str, int] = {}
+    prev_opening = ""
+    flagged: dict[str, str] = {}
+
+    for stem, styles, lyrics in items:
+        tags = [" ".join(p.strip().lower().split()) for p in styles.split(",") if p.strip()]
+        opening = tags[0] if tags else ""
+        if opening and opening == prev_opening:
+            flagged[stem] = f"repeats the previous song's opening genre ({opening!r})"
+            continue
+        if opening and opening_counts.get(opening, 0) >= max_opening:
+            flagged[stem] = (f"opening genre {opening!r} repeats too often across the "
+                             f"playlist (max {max_opening})")
+            continue
+        dup_tag = next(
+            (t for t in dict.fromkeys(tags[1:])
+             if t not in _EXEMPT_REPEAT_TAGS
+             and not _BPM.fullmatch(t)
+             and not _KEY.fullmatch(t)
+             and tag_counts.get(t, 0) >= max_tag),
+            None,
+        )
+        if dup_tag is not None:
+            flagged[stem] = (f"phrase {dup_tag!r} repeats too often across the playlist "
+                             f"(max {max_tag})")
+            continue
+        arc = _lyrics_arc_key(lyrics)
+        if arc and arc_counts.get(arc, 0) >= max_arc:
+            flagged[stem] = (f"Lyrics section structure ({arc.replace('|', ' -> ')}) "
+                             f"repeats too often across the playlist (max {max_arc})")
+            continue
+        if opening:
+            opening_counts[opening] = opening_counts.get(opening, 0) + 1
+            prev_opening = opening
+        for t in dict.fromkeys(tags[1:]):
+            if (t not in _EXEMPT_REPEAT_TAGS
+                    and not _BPM.fullmatch(t)
+                    and not _KEY.fullmatch(t)):
+                tag_counts[t] = tag_counts.get(t, 0) + 1
+        if arc:
+            arc_counts[arc] = arc_counts.get(arc, 0) + 1
+    return flagged
 
 
 # -- P4's sheets and records -----------------------------------------------------------------
@@ -1017,38 +1246,41 @@ SONGS_SYSTEM: Final = (
     "absence. No scene or story words, no mixing words (mix, master, headroom). Never "
     "open with the lead, a melody, an arpeggio or a riff; never ask for a catchy or "
     "prominent melody, a hook or a lift.\n"
-    "ALBUM COHESION: a video is one album. Use only the instruments its template texts "
-    "name (4 to 5 core instruments native to the sub-style); never add an instrument "
-    "from outside them (except as REQUIRED by OWNER THEME below). Make songs differ by "
-    "key, groove, and pad and filter "
-    "texture, and differ from the recent videos' prompts, not by new instruments. Keep "
-    "the template's concrete sonic descriptors; do not replace them with vague words "
-    "(\"clean soft glow\").\n"
+    "PLAYLIST VARIETY (CRITICAL): each song in the request carries a \"blueprint\" "
+    "(lane, opening_style, rhythm, bass, space, hero_instruments, lyrics_arc, and under "
+    "a winter theme bell_role). Follow EACH song's blueprint faithfully so consecutive "
+    "tracks sound like distinct songs on a curated label compilation, never 20 clones. "
+    "Open Styles with that song's blueprint opening_style (never repeat the previous "
+    "song's opening genre; never use the same opening genre on more than 25% of songs). "
+    "Use the blueprint's contrasting rhythm, bass, hero_instruments, and space (alternate "
+    "dry close-mic, tape saturation, dub echo, and wide hall reverb — never repeat the "
+    "same reverb or pad phrase on more than 30% of songs). Use only instruments from "
+    "the template texts, the lane instruments (rhodes, piano, vibraphone, harp, guitar, "
+    "organ), or the theme's allowed bells (no pan flute, trumpet, saxophone, banjo, etc.).\n"
     "Use sound words only, never light or picture words (glowing, frosted, candlelit, "
     "-lit, amber): Suno does not hear them. Never synth chops of any kind (Suno turns "
     "them into vocal snippets): use soft muted plucks or filtered stabs.\n"
     "OWNER THEME (only when the request gives one): for a winter, Christmas or "
-    "year-end theme, Christmas/holiday is the PRIMARY BASE INGREDIENT, cooked in the "
-    "video's futuristic, sleek, chill electronic style (not a 1% garnish). Open Styles "
-    "with a Christmas/holiday electronic tag inside the first 120 characters (e.g. "
-    "\"christmas ambient electronic, warm holiday chord progression\" or \"futuristic "
-    "christmas chill, warm holiday harmony\"), then an allowed mood (focused, calm, "
-    "dreamy, hopeful, uplifting — never dark or nostalgic), BPM, key. REQUIRED IN EVERY "
-    "SONG (overrides ALBUM COHESION above): include 1 to 2 festive bell sounds in Styles "
-    "(celesta, glockenspiel, sleigh bells only on songs with drums, music box only in "
-    "minor keys — a template's bell synth counts as 1), paired with warm holiday keys (felt piano, rhodes, "
-    "vibraphone) and futuristic synths/sub bass, evolving groove or free-time, warm "
-    "cozy holiday reverb (drop cold/dark rainy template descriptors such as \"dark "
-    "spacious production\" or \"wet pavement shimmer\"), and \"instrumental\" last. "
-    "Still smooth, modern, study/work-friendly — no cheesy pop, no loud brass band, "
-    "no vocals. The code adds \"loud brass, cheesy pop\" to Exclude.\n"
+    "year-end theme, Christmas/holiday is the PRIMARY BASE INGREDIENT, cooked in each "
+    "song's assigned lane style (not a 1% garnish). Open Styles with the blueprint's "
+    "Christmas/holiday opening_style inside the first 120 characters, then an allowed "
+    "mood (focused, calm, dreamy, hopeful, uplifting — never dark or nostalgic), BPM, key. "
+    "Follow bell_role strictly: if \"bell\", include 1 to 2 festive bell sounds (using "
+    "suggested_bell; sleigh bells only on drum tracks, music box only in minor keys — a "
+    "template's bell synth counts as 1); if \"warm_harmony\", include ZERO bells and carry "
+    "Christmas through warm holiday jazz-synth chords, felt piano/rhodes, soft strings, "
+    "or harp for ear relief. Drop cold/dark rainy template descriptors (\"dark spacious "
+    "production\", \"wet pavement shimmer\") and end with \"instrumental\". Still smooth, "
+    "modern, study/work-friendly — no cheesy pop, no loud brass band, no vocals. The code "
+    "adds \"loud brass, cheesy pop\" to Exclude.\n"
     "LYRICS (Styles box only): return a tailored bracket-only section structure in "
     "\"lyrics\" (5 to 6 lines, each line strictly [Section: concise musical cues], "
-    "zero text outside brackets, at least 3 distinct section names such as Intro, Verse, "
-    "Chorus, Bridge, Outro) matched specifically to that song's instruments, mood, "
-    "groove (or free-time with NO drum/percussion/bell-percussion words on drumless "
-    "songs), and theme. Give [Bridge: ...] a clear chord or texture shift so 2:30 "
-    "clips evolve instead of looping repetitively. Never mention vocals or chops.\n"
+    "zero text outside brackets, at least 3 distinct section names) following that song's "
+    "assigned \"lyrics_arc\" from its blueprint so tracks use genuinely different song "
+    "structures (never copy-paste the same \"[Bridge: X pauses, pad shifts...]\" wording). "
+    "Tailor cues to that song's instruments, mood, space, and groove (or free-time with "
+    "NO drum/percussion/bell-percussion words on drumless songs). Never mention vocals or "
+    "chops.\n"
     f"EXCLUDE (Styles box only): at most {EXCLUDE_MAX} short items as plain words, "
     "starting \"vocals, singing, choir\"; for a song whose template excludes drums add "
     "\"drums, percussion\"; then what would pull attention (EDM drop, harsh lead synth, "
@@ -1094,18 +1326,41 @@ def _without_chops(text: str) -> str:
 _CHOPS_PHRASE: Final = re.compile(r"\b(?:pitched\s+)?(?:synth\s+)?chops\b", re.IGNORECASE)
 
 
-def songs_prompt(brief: Brief) -> str:
-    songs = [{"stem": s.stem, "box": s.field,
-              "fixed": {"bpm": s.facts.bpm, "key": s.facts.key, "moods": list(s.facts.moods),
-                        "length_seconds": s.facts.seconds, "instrumental": s.facts.instrumental},
-              "template_text": _without_chops(s.text),
-              **({"template_exclude": s.exclude} if s.exclude else {})} for s in brief.songs]
+def songs_prompt(
+    brief: Brief,
+    *,
+    blueprints: Mapping[str, dict[str, Any]] | None = None,
+    already_in_album: Sequence[dict[str, Any]] = (),
+    repair_notes: Mapping[str, str] | None = None,
+) -> str:
+    songs = [
+        {
+            "stem": s.stem,
+            "box": s.field,
+            "fixed": {"bpm": s.facts.bpm, "key": s.facts.key, "moods": list(s.facts.moods),
+                      "length_seconds": s.facts.seconds, "instrumental": s.facts.instrumental},
+            "template_text": _without_chops(s.text),
+            **({"blueprint": blueprints[s.stem]} if blueprints and s.stem in blueprints else {}),
+            **({"fix_reason": repair_notes[s.stem]}
+               if repair_notes and s.stem in repair_notes else {}),
+            **({"template_exclude": s.exclude} if s.exclude else {}),
+        }
+        for s in brief.songs
+    ]
+    prior = (
+        "\nAlready written for other tracks in THIS album (actively contrast against these "
+        "opening tags, spaces, phrases, and lyrics arcs):\n"
+        f"{json.dumps(list(already_in_album), ensure_ascii=False, indent=1)}\n\n"
+        if already_in_album else ""
+    )
     return (
-        "Write the text for every song of this video.\n\n"
+        "Write the text for every song in this batch.\n\n"
         f"Video: {json.dumps(brief.direction, ensure_ascii=False)}\n\n"
-        "Songs (\"template_text\" is what the code wrote; write your own; \"box\" is where "
-        "it is pasted; Flow Music has no Exclude box, so put nothing there for a Prompt):\n"
+        "Songs (follow each song's \"blueprint\" for lane, space, rhythm, bass, bell_role, "
+        "and lyrics_arc; keep \"fixed\" exactly; Flow Music has no Exclude box, so put "
+        "nothing there for a Prompt):\n"
         f"{json.dumps(songs, ensure_ascii=False, indent=1)}\n\n"
+        f"{prior}"
         "The last videos' prompts, newest first (sound different from them):\n"
         f"{json.dumps(brief.recent, ensure_ascii=False, indent=1)}\n\n"
         f"{_song_context(brief.context)}"
@@ -1662,57 +1917,170 @@ class Director:
     def _write_job(self, key: str, prepare: Callable[[], Brief | None]) -> None:
         began = time.monotonic()
         brief: Brief | None = None
-        call = _Call()
+        calls_made = 0
+        total_usage: dict[str, int] = {}
+        total_cost: float | None = None
         try:
             brief = prepare()
             if brief is None or not brief.songs:
                 return
-            reply = self._ask(SONGS_SYSTEM, songs_prompt(brief), SONGS_SCHEMA, call)
-            answered = reply.answer.get("songs")
-            if not isinstance(answered, list):
-                raise DirectorUnavailable("invalid_answer", "no list of songs")
-            by_stem = {str(a.get("stem")): a for a in answered if isinstance(a, dict)}
+            theme = str(brief.context.get("theme") or "")
             templates = [_without_chops(song.text) for song in brief.songs]
-            seasonal = seasonal_sounds(str(brief.context.get("theme") or ""))
+            seasonal = seasonal_sounds(theme)
+            blueprints = {
+                s.stem: bp
+                for s, bp in zip(
+                    brief.songs, playlist_blueprint(brief.songs, theme=theme), strict=True
+                )
+            }
             written: dict[str, list[str]] = {}
+            accepted_styles: dict[str, str] = {}
+            accepted_lyrics: dict[str, str | None] = {}
             refused: dict[str, str] = {}
             refused_texts: dict[str, str] = {}  # in the log, to see why (2026-12-21)
-            for song in brief.songs:
-                got = by_stem.get(song.stem)
-                text = " ".join(str((got or {}).get("styles") or "").split())
-                exclude = " ".join(str((got or {}).get("exclude") or "").split()) or None
-                extra = THEME_EXCLUDES if seasonal else ()
-                if exclude or extra:  # a long list is cut, not refused; vocal items lead
-                    exclude = exclude_text(exclude or song.exclude or "", song.exclude,
-                                           extra)
-                if song.field != "Styles" or song.exclude is None:
-                    exclude = None  # only Suno's sheet has an Exclude box
-                drumless = "percussion" in str(song.exclude or "").lower()
-                raw_lyrics = str((got or {}).get("lyrics") or "")
-                lyrics = ("\n".join(" ".join(ln.split()) for ln in raw_lyrics.splitlines()
-                                    if ln.strip()) or None) if song.field == "Styles" else None
-                problem = ("no text from Claude" if not got
-                           else styles_problem(text, song.facts, box=song.field,
-                                               templates=templates, seasonal=seasonal,
-                                               drumless=drumless)
-                           or (exclude_problem(exclude) if exclude else None)
-                           or (("no Lyrics bracket structure from Claude" if not lyrics
-                                else lyrics_problem(lyrics, drumless=drumless))
-                               if song.field == "Styles" else None))
-                if problem is None:
-                    written[song.stem] = _new_lines(song, text, exclude, lyrics)
-                else:
-                    refused[song.stem] = problem
-                    refused_texts[song.stem] = text[:400]
-            review = " ".join(str(reply.answer.get("review") or "").split())[:600]
+            reviews: list[str] = []
+            last_model = self.model
+
+            def record_call(call: _Call) -> None:
+                nonlocal calls_made, total_cost
+                calls_made += int(call.made)
+                if call.reply is not None:
+                    if call.reply.usage:
+                        for k, v in call.reply.usage.items():
+                            total_usage[k] = total_usage.get(k, 0) + v
+                    if call.reply.cost_usd is not None:
+                        total_cost = (total_cost or 0.0) + call.reply.cost_usd
+
+            def run_batch(
+                batch_songs: Sequence[Song],
+                *,
+                repair_notes: Mapping[str, str] | None = None,
+            ) -> None:
+                nonlocal last_model
+                already = [
+                    {
+                        "stem": s.stem,
+                        "opening": accepted_styles[s.stem].split(",")[0].strip(),
+                        "styles": accepted_styles[s.stem],
+                        **({"lyrics_arc": _lyrics_arc_key(accepted_lyrics[s.stem])}
+                           if accepted_lyrics.get(s.stem) else {}),
+                    }
+                    for s in brief.songs
+                    if s.stem in accepted_styles
+                ]
+                sub_brief = Brief(
+                    direction=brief.direction,
+                    songs=list(batch_songs),
+                    recent=brief.recent,
+                    context=brief.context,
+                )
+                call = _Call()
+                try:
+                    reply = self._ask(
+                        SONGS_SYSTEM,
+                        songs_prompt(
+                            sub_brief,
+                            blueprints=blueprints,
+                            already_in_album=already,
+                            repair_notes=repair_notes,
+                        ),
+                        SONGS_SCHEMA,
+                        call,
+                    )
+                finally:
+                    record_call(call)
+                answered = reply.answer.get("songs")
+                if not isinstance(answered, list):
+                    raise DirectorUnavailable("invalid_answer", "no list of songs")
+                last_model = reply.model or self.model
+                rev = " ".join(str(reply.answer.get("review") or "").split())[:600]
+                if rev:
+                    reviews.append(rev)
+                by_stem = {str(a.get("stem")): a for a in answered if isinstance(a, dict)}
+                for song in batch_songs:
+                    got = by_stem.get(song.stem)
+                    text = " ".join(str((got or {}).get("styles") or "").split())
+                    exclude = " ".join(str((got or {}).get("exclude") or "").split()) or None
+                    extra = THEME_EXCLUDES if seasonal else ()
+                    if exclude or extra:
+                        exclude = exclude_text(exclude or song.exclude or "", song.exclude, extra)
+                    if song.field != "Styles" or song.exclude is None:
+                        exclude = None
+                    drumless = "percussion" in str(song.exclude or "").lower()
+                    raw_lyrics = str((got or {}).get("lyrics") or "")
+                    lyrics = (
+                        "\n".join(" ".join(ln.split()) for ln in raw_lyrics.splitlines()
+                                  if ln.strip()) or None
+                    ) if song.field == "Styles" else None
+                    bp = blueprints[song.stem]
+                    require_bell = (bp.get("bell_role") != "warm_harmony") if seasonal else None
+                    problem = (
+                        "no text from Claude" if not got
+                        else styles_problem(
+                            text, song.facts, box=song.field,
+                            templates=templates, seasonal=seasonal,
+                            drumless=drumless, require_bell=require_bell,
+                        )
+                        or (exclude_problem(exclude) if exclude else None)
+                        or (("no Lyrics bracket structure from Claude" if not lyrics
+                             else lyrics_problem(lyrics, drumless=drumless))
+                            if song.field == "Styles" else None)
+                    )
+                    if problem is None:
+                        written[song.stem] = _new_lines(song, text, exclude, lyrics)
+                        accepted_styles[song.stem] = text
+                        accepted_lyrics[song.stem] = lyrics
+                        refused.pop(song.stem, None)
+                        refused_texts.pop(song.stem, None)
+                    else:
+                        refused[song.stem] = problem
+                        refused_texts[song.stem] = text[:400]
+
+            for start in range(0, len(brief.songs), BATCH_SIZE):
+                run_batch(brief.songs[start:start + BATCH_SIZE])
+
+            ordered = [
+                (s.stem, accepted_styles[s.stem], accepted_lyrics.get(s.stem))
+                for s in brief.songs if s.stem in accepted_styles
+            ]
+            for stem, reason in album_variety_problems(ordered).items():
+                refused[stem] = reason
+                refused_texts[stem] = accepted_styles.pop(stem)[:400]
+                accepted_lyrics.pop(stem, None)
+                written.pop(stem, None)
+
+            if refused and self.calls_today() < self.daily_cap:
+                to_fix = [s for s in brief.songs if s.stem in refused]
+                if to_fix:
+                    try:
+                        run_batch(to_fix, repair_notes=dict(refused))
+                        ordered = [
+                            (s.stem, accepted_styles[s.stem], accepted_lyrics.get(s.stem))
+                            for s in brief.songs if s.stem in accepted_styles
+                        ]
+                        for stem, reason in album_variety_problems(ordered).items():
+                            refused[stem] = reason
+                            refused_texts[stem] = accepted_styles.pop(stem)[:400]
+                            accepted_lyrics.pop(stem, None)
+                            written.pop(stem, None)
+                    except Exception as repair_exc:  # noqa: BLE001 - keep already-accepted songs
+                        self._log(what="song_prompts_repair_failed", key=key,
+                                  error=_reason(repair_exc))
+
+            review = " ".join(reviews)[:600]
             _store(brief.songs, written, refused,
-                   {"model": reply.model or self.model, "at": self.clock.now().isoformat(),
+                   {"model": last_model, "at": self.clock.now().isoformat(),
                     "review": review, "reason": None})
+            spent: dict[str, Any] = {"calls": calls_made}
+            if total_usage:
+                spent["usage"] = total_usage
+            if total_cost is not None:
+                spent["cost_usd"] = total_cost
             self._log(what="song_prompts", key=key, ok=True, fallback=None,
-                      model=reply.model or self.model, songs=len(brief.songs),
+                      model=last_model, songs=len(brief.songs),
                       accepted=len(written), refused=refused,
                       refused_texts=refused_texts,
-                      seconds=round(time.monotonic() - began, 1), **call.spent())
+                      seconds=round(time.monotonic() - began, 1), **spent)
         except Exception as exc:  # noqa: BLE001 - every failure keeps the template texts
             reason = _reason(exc)
             retry = _transient(exc)
@@ -1725,9 +2093,14 @@ class Director:
                                                  "review": None, "reason": reason})
                 except OSError:
                     pass  # the sheet stays as P4 wrote it; the log says why
+            spent_err: dict[str, Any] = {"calls": calls_made}
+            if total_usage:
+                spent_err["usage"] = total_usage
+            if total_cost is not None:
+                spent_err["cost_usd"] = total_cost
             self._log(what="song_prompts", key=key, ok=False, fallback=reason,
                       model=self.model, accepted=0, retry=retry,
-                      seconds=round(time.monotonic() - began, 1), **call.spent())
+                      seconds=round(time.monotonic() - began, 1), **spent_err)
         finally:
             with self._lock:
                 self._running.discard(key)
