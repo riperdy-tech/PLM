@@ -452,7 +452,12 @@ def styles_problem(text: str, facts: Facts, *, box: str = "Styles",
     for listed in _MOOD_LIST.finditer(text):
         named += re.split(r"\s*(?:/|&|\band\b)\s*", listed.group(1).strip())
     off = [m for m in named if m and m.lower() not in allowed | _NOT_A_MOOD]
-    off_word = _OFF_MOOD.search(_NEGATED_WORD.sub(" ", text))
+    # A template phrase kept word for word is P3's own sound, not a mood Claude added:
+    # P3's future garage has "dark spacious production", and the prompt tells Claude to
+    # keep the template's descriptors (2026-12-21: 6 of #24's songs were refused for it).
+    kept = {p.strip().lower() for t in templates for p in t.split(",") if _OFF_MOOD.search(p)}
+    checked = ",".join(p for p in text.split(",") if p.strip().lower() not in kept)
+    off_word = _OFF_MOOD.search(_NEGATED_WORD.sub(" ", checked))
     if off or off_word:
         return (f"names a mood outside {', '.join(sorted(allowed))} "
                 f"({(off or [off_word.group(0) if off_word else ''])[0]!r})")
