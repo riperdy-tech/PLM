@@ -221,6 +221,7 @@ def test_only_the_first_two_description_lines_are_replaced() -> None:
 def test_claude_offers_three_titles_and_two_lines_once_per_package(tmp_path: Path) -> None:
     runner = FakeRunner(_answer())
     studio = _wired(tmp_path, runner)
+    (tmp_path / "art" / PKG / "job.json").unlink()  # fallback to visual_world without art job
 
     shown = _choices(studio)
 
@@ -423,3 +424,66 @@ def test_a_transient_failure_is_asked_again_later(tmp_path: Path) -> None:
     _choices(studio)
     assert len(runner.calls) == 2
     assert _choices(studio)["titles"] == GOOD
+
+
+def test_chosen_picture_from_pick_txt_replaces_stale_visual_world_in_brief(tmp_path: Path) -> None:
+    runner = FakeRunner(_answer())
+    studio = _wired(tmp_path, runner)
+    art_dir = tmp_path / "art" / PKG
+    (art_dir / "job.json").write_text(json.dumps({
+        "media_package_id": PKG,
+        "title": "Future Garage Focus Music for Writing & Learning",
+        "guide_version": "2026-12-18",
+        "variants": [
+            {"variant_key": "art_a", "style_id": "electric_city_night",
+             "text": "CHRISTMAS FOCUS", "prompt": "Penthouse overlooking a snowy skyline"},
+            {"variant_key": "art_b", "style_id": "desk_instrument_still_life",
+             "text": "HOLIDAY FOCUS", "prompt": "Macro analog synth with warm bokeh"},
+            {"variant_key": "art_c", "style_id": "monumental_minimal",
+             "text": "WINTER FOCUS",
+             "prompt": "Soaring glass winter conservatory with a towering illuminated evergreen"},
+        ]}), encoding="utf-8")
+    (art_dir / "pick.txt").write_text("C", encoding="utf-8")
+    _choices(studio)
+
+    (call,) = runner.calls
+    sent = call["prompt"]
+    system = call["system"]
+    video_line = next(line for line in sent.splitlines() if line.startswith("Video: "))
+    assert "chosen_picture" in video_line
+    assert "WINTER FOCUS" in video_line
+    assert "monumental_minimal" in video_line
+    assert "Soaring glass winter conservatory" in video_line
+    assert "rainy_night_desk" not in video_line
+    assert "Desk by a Rainy Window at Night" not in video_line
+    assert "chosen_picture" in system
+    assert "Writing & Learning" in system
+    assert "Deep Focus" in system
+
+
+def test_chosen_picture_defaults_to_a_when_pick_txt_is_missing(tmp_path: Path) -> None:
+    runner = FakeRunner(_answer())
+    studio = _wired(tmp_path, runner)
+    art_dir = tmp_path / "art" / PKG
+    (art_dir / "job.json").write_text(json.dumps({
+        "media_package_id": PKG,
+        "title": "T",
+        "guide_version": "2026-12-18",
+        "variants": [
+            {"variant_key": "art_a", "style_id": "electric_city_night",
+             "text": "CHRISTMAS FOCUS", "prompt": "Penthouse overlooking a snowy skyline"},
+            {"variant_key": "art_b", "style_id": "desk_instrument_still_life",
+             "text": "HOLIDAY FOCUS", "prompt": "Macro analog synth with warm bokeh"},
+        ]}), encoding="utf-8")
+    pick_file = art_dir / "pick.txt"
+    if pick_file.exists():
+        pick_file.unlink()
+    _choices(studio)
+
+    video_line = next(
+        line for line in runner.calls[0]["prompt"].splitlines() if line.startswith("Video: "))
+    video = json.loads(video_line.removeprefix("Video: "))
+    assert video["chosen_picture"]["letter"] == "A"
+    assert video["chosen_picture"]["scene_prompt"] == "Penthouse overlooking a snowy skyline"
+    assert "visual_world" not in video
+    assert "scene" not in video

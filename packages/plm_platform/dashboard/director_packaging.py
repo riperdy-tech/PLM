@@ -215,7 +215,15 @@ PACKAGING_SYSTEM: Final = (
     "words. The three titles use three different formats and differ clearly from each "
     "other and from the channel's recent titles (not one format with words swapped); "
     "lean towards what got clicked (higher CTR) and away from titles whose packaging "
-    "verdict was poor; follow the owner's notes. Description line 1: the scene, the length "
+    "verdict was poor; follow the owner's notes. Prefer broad everyday search words "
+    "(Deep Focus, Study, Work, Reading, Concentration) over narrower or clunky template "
+    "phrases like \"Writing & Learning\" or \"homework\". When chosen_picture is provided "
+    "in Video, it describes the actual image shown on the thumbnail and throughout the "
+    "video (letter, style_id, thumbnail_text, scene_prompt): description line 1 and any "
+    "title hook must match that actual scene and mood, never an older visual_world or "
+    "P6's template scene label (e.g. never write \"City Apartment Above the Lights\" "
+    "when the chosen picture is a winter conservatory or studio desk). Description line 1: "
+    "the scene, the length "
     "and the main search words; line 2: secondary search words and that there are no "
     "vocals. Each line one sentence of at most 250 characters, with no timestamps, links, "
     "hashtags or tracklist (those stay below the two lines unchanged). Answer only with "
@@ -256,7 +264,8 @@ def packaging_prompt(brief: PackagingBrief) -> str:
         f"Genre to name in every title: {json.dumps(brief.genre)}\n\n"
         "P6's titles (from fixed formats; write your own): "
         f"{json.dumps(brief.titles, ensure_ascii=False)}\n\n"
-        "The description's first two lines now (replace these two): "
+        "The description's first two lines now (replace these two; when chosen_picture "
+        "is given, describe that actual picture and ignore any older scene label here): "
         f"{json.dumps(brief.lines, ensure_ascii=False)}\n\n"
         f"The owner's notes on this video: {json.dumps(brief.notes, ensure_ascii=False)}\n\n"
         + (f"The owner's theme for this video: {json.dumps(brief.theme, ensure_ascii=False)}"
@@ -281,6 +290,53 @@ def _results(row: VideoMemory, performance: Mapping[str, Any]) -> dict[str, Any]
             "average_percentage_viewed": None if results is None
             else results.average_percentage_viewed,
             "packaging_verdict": latest.get("verdict")}
+
+
+def _chosen_picture(studio: Studio, package_id: str) -> dict[str, str] | None:
+    """The owner's chosen thumbnail/video picture from ``pick.txt`` and ``job.json``."""
+    inbox = studio.paths.art_inbox
+    if inbox is None:
+        return None
+    folder = inbox / package_id
+    job_path = folder / "job.json"
+    if not job_path.is_file():
+        return None
+    try:
+        job = json.loads(job_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return None
+    if not isinstance(job, Mapping):
+        return None
+    pick_path = folder / "pick.txt"
+    letter = "A"
+    if pick_path.is_file():
+        try:
+            raw = pick_path.read_text(encoding="utf-8").strip().upper()
+            if raw in ("A", "B", "C"):
+                letter = raw
+        except OSError:
+            pass
+    variants = job.get("variants")
+    if not isinstance(variants, list) or not variants:
+        return None
+    want_key = f"art_{letter.lower()}"
+    chosen_variant = next(
+        (v for v in variants
+         if isinstance(v, Mapping) and str(v.get("variant_key") or "").lower() == want_key),
+        None)
+    if chosen_variant is None:
+        idx = {"A": 0, "B": 1, "C": 2}[letter]
+        if idx < len(variants) and isinstance(variants[idx], Mapping):
+            chosen_variant = variants[idx]
+    if chosen_variant is None:
+        return None
+    out: dict[str, str] = {"letter": letter}
+    for src, dst in (("style_id", "style_id"), ("text", "thumbnail_text"),
+                     ("prompt", "scene_prompt")):
+        val = str(chosen_variant.get(src) or "").strip()
+        if val:
+            out[dst] = val
+    return out if len(out) > 1 else None
 
 
 def _brief(studio: Studio, case: Mapping[str, Any], package_id: str,
@@ -329,12 +385,23 @@ def _brief(studio: Studio, case: Mapping[str, Any], package_id: str,
 
     chapters = pkg.get("chapters") or []
     seconds = pkg.get("video_duration_seconds")
+    chosen = _chosen_picture(studio, package_id)
+    direction: dict[str, Any] = {"sub_style": run.get("style")}
+    if chosen is not None and chosen.get("scene_prompt"):
+        direction["chosen_picture"] = chosen
+    else:
+        direction["visual_world"] = world
+        direction["scene"] = scene_for(world, concept)
+        if chosen is not None:
+            direction["chosen_picture"] = chosen
+    direction.update({
+        "concept": concept or None,
+        "length_minutes": round(float(seconds) / 60) if seconds else None,
+        "song_titles": [c.get("title") for c in chapters][:20],
+    })
     return PackagingBrief(
         genre=genre_for(run.get("style")),
-        direction={"sub_style": run.get("style"), "visual_world": world,
-                   "scene": scene_for(world, concept), "concept": concept or None,
-                   "length_minutes": round(float(seconds) / 60) if seconds else None,
-                   "song_titles": [c.get("title") for c in chapters][:20]},
+        direction=direction,
         titles=[str(c.get("title")) for c in pkg.get("metadata_candidates") or []
                 if c.get("title")],
         lines=str(meta.get("description") or "").split("\n")[:2],
