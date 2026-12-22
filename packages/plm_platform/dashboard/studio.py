@@ -346,6 +346,17 @@ def minutes_length(length: str) -> int | None:
     return value if MINUTES_RANGE[0] <= value <= MINUTES_RANGE[1] else None
 THEME_LIMIT: Final = 60
 """Characters of the owner's theme typed at Start (a few words: "Christmas / year-end")."""
+_STEP_WHAT: Final[dict[str, tuple[str, str]]] = {
+    "GENERATING": ("Preparing the songs", "The page then asks you for the next step."),
+    "GENERATED": ("Checking the songs", "Next: the playlist and the video are built."),
+    "QA": ("Checking the songs", "Next: the playlist and the video are built."),
+    "PASSED": ("Checking the songs", "Next: the playlist and the video are built."),
+    "ASSEMBLING": ("Building the playlist and the video",
+                   "Next: you choose the picture for the video."),
+    "UPLOADING": ("Uploading to YouTube", "Nothing for you to do."),
+    "PROCESSING": ("YouTube is processing the upload", "Nothing for you to do."),
+}
+"""What the page says while the pipeline works by itself: the step, then what follows."""
 RENDER_SECONDS_PER_VIDEO_SECOND: Final[float] = 0.35
 """The still video's render time per second of video at 1440p, the import's and the
 remake's time estimate: 0.24 on 2026-11-09 (97 minutes in about 23), 0.34 on 2026-12-20
@@ -788,8 +799,10 @@ class Studio:
         page shows its own songs, made or not, moved out of the inbox too)."""
         sheets = []
         found = sorted(inbox.glob("*.prompts.txt"))
-        if include_done:
-            found += sorted(s for kind in _ARCHIVES for s in inbox.glob(f"{kind}/*/*.prompts.txt"))
+        if include_done:  # the received songs first: new ones asked for later come last
+            found = sorted((s for kind in _ARCHIVES
+                            for s in inbox.glob(f"{kind}/*/*.prompts.txt")),
+                           key=lambda s: (s.name, str(s))) + found
         for sheet in found:
             if tracks is not None and sheet.name.split(".")[0] not in tracks:
                 continue
@@ -819,6 +832,7 @@ class Studio:
                               "lyrics_saved": (sheet.parent / f"{stem}.lyrics.txt").is_file()})
             if songs and (include_done or not all(s["saved"] for s in songs)):
                 sheets.append({"sheet": sheet.name, "source": source, "inbox": str(inbox),
+                               "received": sheet.parent != inbox,  # P4 has it: no upload
                                "header": header, "songs": songs,
                                "director": ({"written_by": record["written_by"],
                                              **(record.get("director") or {})}
@@ -1740,6 +1754,20 @@ class Studio:
             return "Working: making the video again with your new pictures"
         return f"Working: making the video from picture {busy.get('pick') or 'A'}"
 
+    @staticmethod
+    def _step(run: Mapping[str, Any]) -> dict[str, Any] | None:
+        """The step the pipeline itself runs now, for the page's progress box, or
+        ``None`` (owner 2026-12-22: the first render showed nothing for 19 minutes and
+        looked stuck). Only the build has an estimate, from the video's longest length."""
+        what = _STEP_WHAT.get(str(run["state"]))
+        if what is None:
+            return None
+        length = run.get("length")
+        return {"kind": "step", "state": "running", "title": what[0], "next": what[1],
+                "since": _iso(run["updated_at"]),
+                "expected_seconds": round(length[1] * RENDER_SECONDS_PER_VIDEO_SECOND) + 60
+                if run["state"] == "ASSEMBLING" and length else 0}
+
     def _busy(self, package: Any) -> dict[str, Any] | None:
         """Work this dashboard runs for the package now (a picture import or remake)."""
         if not package:
@@ -1818,6 +1846,7 @@ class Studio:
             "can_replace_songs": reason in (ART_REASON, APPROVAL_REASON) and bool(video),
             "youtube": run.get("youtube"),
             "working": busy,
+            "step": self._step(run) if busy is None else None,
             "theme": self.run_theme(run) or None,
             "notes": [n for n in self.notes() if n.get("workflow_id") == run["workflow_id"]],
         }

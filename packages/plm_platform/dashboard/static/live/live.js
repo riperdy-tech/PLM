@@ -925,7 +925,7 @@ function tickProgress() {
 }
 
 function workingBox(p) {
-  const w = p.working;
+  const w = p.working || p.step;
   if (!w) return null;
   if (w.state === 'failed') {
     return h('section', { class: 'hold-box stopped' }, h('h2', {}, `Making the video failed`),
@@ -936,10 +936,10 @@ function workingBox(p) {
   const expected = w.expected_seconds || 0;
   const pct = expected ? Math.min(99, Math.round((elapsed / expected) * 100)) : null;
   return h('section', { class: 'hold-box working', 'data-since': w.since, 'data-expected': expected },
-    h('h2', {}, w.kind === 'remake' ? 'Making the video again with your new pictures' : `Making the video from picture ${w.pick || 'A'}`),
+    h('h2', {}, w.kind === 'step' ? `Working: ${w.title}` : w.kind === 'remake' ? 'Making the video again with your new pictures' : `Making the video from picture ${w.pick || 'A'}`),
     h('p', { class: 'eta' }, progressText(w.since, expected)),
     pct !== null ? h('div', { class: 'progress' }, h('div', { class: 'progress-bar', style: `width:${pct}%` })) : null,
-    h('p', { class: 'muted' }, 'It keeps going if you close or refresh this page.'));
+    h('p', { class: 'muted' }, `${w.next ? `${w.next} ` : ''}It keeps going if you close or refresh this page.`));
 }
 
 const LOG_ICON = { step: '›', done: '✓', wait: '●', problem: '⚠', you: '★' };
@@ -976,7 +976,7 @@ function playlistUpload(p, songs) {
     if (!file) return;
     const saved = songs.filter((s) => s.saved).length;
     const question = `Split ${file.name} into ${songs.length} songs, in this order:\n\n`
-      + songs.map((s, i) => songName(p, i + 1)).join(', ')
+      + songs.map((s) => songName(p, s.n)).join(', ')
       + (saved ? `\n\n${saved} song(s) already saved will be replaced.` : '');
     if (!window.confirm(question)) { input.value = ''; return; }
     studioBusy += 1;
@@ -988,12 +988,12 @@ function playlistUpload(p, songs) {
         .catch((e) => ({ ok: false, status: 0, body: { detail: { code: 'network_error', message: String(e) } } }));
       if (!out.ok) { result.className = 'result refused'; result.textContent = refusal(out); return; }
       result.className = 'result done';
-      result.textContent = `Saved ${out.body.saved.length}: ` + out.body.saved.map((x, i) => `${songName(p, i + 1)} ${minutes(x.seconds)}`).join(', ');
+      result.textContent = `Saved ${out.body.saved.length}: ` + out.body.saved.map((x, i) => `${songName(p, songs[i].n)} ${minutes(x.seconds)}`).join(', ');
     } finally { studioBusy -= 1; input.value = ''; }
     refreshStudio(true);
   } });
   return h('div', { class: 'row-actions' }, h('strong', {}, 'Select playlist file:'), input,
-    h('span', { class: 'muted' }, ' one file with every song, in song order, a short silence between songs'), result);
+    h('span', { class: 'muted' }, ' one file with every song still to send, in song order, a short silence between songs'), result);
 }
 
 function batchUpload(p, songs) {
@@ -1002,7 +1002,7 @@ function batchUpload(p, songs) {
     const files = [...(input.files || [])];
     if (!files.length) return;
     const base = (f) => f.name.replace(/\.(wav|m4a)$/i, '');
-    const names = new Map(songs.map((s, i) => [s.stem, songName(p, i + 1)]));
+    const names = new Map(songs.map((s) => [s.stem, songName(p, s.n)]));
     const missing = songs.filter((s) => !s.saved).map((s) => s.stem);
     const byName = new Map(files.map((f) => [base(f), f]));
     const plan = [];
@@ -1035,7 +1035,10 @@ function batchUpload(p, songs) {
 
 function songsSection(p) {
   const sheets = p.songs.sheets || [];
-  const all = sheets.flatMap((s) => s.songs);
+  // Each song keeps its number on the page; one P4 already received takes no new file.
+  const all = sheets.flatMap((s) => s.songs.map((x) => ({ ...x, received: s.received })))
+    .map((s, i) => ({ ...s, n: i + 1 }));
+  const open = all.filter((s) => !s.received);
   const missing = all.filter((s) => !s.saved).length;
   const madeSeconds = all.reduce((t, s) => t + (s.saved && s.seconds ? s.seconds : 0), 0);
   const target = p.length ? ` of ${Math.round(p.length[0] / 60)}-${Math.round(p.length[1] / 60)} min needed` : '';
@@ -1059,8 +1062,8 @@ function songsSection(p) {
   if (sheets.some((s) => s.source === 'Suno')) {
     card.append(h('p', { class: 'muted' }, 'Suno v6 settings: Weirdness 30%, Style Influence 60%, Variety OFF. Turn Instrumental OFF when pasting bracket-only Lyrics (vocals stay in Exclude).'));
   }
-  if (p.songs.waiting) card.append(playlistUpload(p, all));
-  if (p.songs.waiting && missing) card.append(batchUpload(p, all));
+  if (p.songs.waiting) card.append(playlistUpload(p, open));
+  if (p.songs.waiting && missing) card.append(batchUpload(p, open));
   let n = 0;
   for (const sheet of sheets) {
     for (const song of sheet.songs) {
@@ -1072,7 +1075,8 @@ function songsSection(p) {
             ? h('span', { class: 'muted' }, ` template kept: ${song.director_refused}`) : null),
         songPrompt(song, songName(p, n)),
         h('div', { class: 'row-actions' },
-          p.songs.waiting ? h('span', {}, h('span', { class: 'muted' }, song.saved ? 'Replace file:' : 'Upload:'), uploadInput('.wav,.m4a,audio/wav,audio/mp4', url)) : null),
+          p.songs.waiting && sheet.received ? h('span', { class: 'muted' }, 'Received and checked; no upload needed.') : null,
+          p.songs.waiting && !sheet.received ? h('span', {}, h('span', { class: 'muted' }, song.saved ? 'Replace file:' : 'Upload:'), uploadInput('.wav,.m4a,audio/wav,audio/mp4', url)) : null),
         song.saved ? h('audio', { controls: true, preload: 'none', src: `${url}/audio` }) : null,
         song.lyrics_needed && !song.lyrics_saved ? h('p', { class: 'notice' }, `This song has vocals: save its lyrics as ${song.stem}.lyrics.txt.`) : null));
     }

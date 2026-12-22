@@ -147,6 +147,35 @@ def test_a_project_page_keeps_every_step_and_its_finished_songs(tmp_path: Path) 
         studio.project(9)
 
 
+def test_the_page_says_what_the_pipeline_is_doing_and_for_how_long(tmp_path: Path) -> None:
+    """Owner 2026-12-22: the first render showed nothing for 19 minutes (looked stuck)."""
+    studio, _ = _project_studio(tmp_path, [ART_HOLD])
+    assert studio.project(2)["step"] is None  # the owner's turn, not the pipeline's
+    studio.store.held = False
+    page = studio.project(2)
+    assert page["step"] == {
+        "kind": "step", "state": "running", "title": "Building the playlist and the video",
+        "next": "Next: you choose the picture for the video.",
+        "since": "2026-11-09T01:00:00+00:00", "expected_seconds": 2580}
+    assert page["your_turn"] is False and page["problem"] is False
+    assert studio.project(1)["step"] is None  # cancelled
+
+
+def test_received_songs_come_first_and_are_marked(tmp_path: Path) -> None:
+    """Owner 2026-12-22: the two songs asked for later were numbered 1 and 2, and the
+    received ones offered an upload the Studio then refused (song_not_awaited)."""
+    studio, _ = _project_studio(tmp_path, [ART_HOLD])
+    music = tmp_path / "music"
+    done = music / "imported" / "gen_plan_z"
+    done.mkdir(parents=True)
+    (done / "trk_9.prompts.txt").write_text(
+        "--- Song 1 ---\nSave as: trk_9-v1.wav\nInstrumental: yes\n", encoding="utf-8")
+    (done / "trk_9-v1.wav").write_bytes(_wav(1.0))
+    studio.store.track_ids = lambda experiment_id: ["trk_1", "trk_9"]
+    assert [(x["sheet"], x["received"]) for x in studio.project(2)["songs"]["sheets"]] == [
+        ("trk_9.prompts.txt", True), ("trk_1.prompts.txt", False)]
+
+
 def test_songs_are_replaced_from_the_thumbnail_step(tmp_path: Path) -> None:
     """Owner: at the image step, go back and change a song. The run rewinds to assembly
     without it (the workflow then asks for a new one)."""
