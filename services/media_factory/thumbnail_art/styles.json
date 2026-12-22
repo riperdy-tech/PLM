@@ -21,7 +21,8 @@
     "cinematic_workspace_vista": {
       "label": "Sunlit or twilight desk with dramatic view",
       "look": "aspirational_desk",
-      "prompt": "Cinematic wide-angle photograph inside a sleek modern studio with a massive floor-to-ceiling window overlooking {vista}. In the lower-right foreground, a clean desk with a glowing laptop, a warm lamp, {accent}, and the back-view silhouette of a lone focused person wearing over-ear headphones. Dramatic directional light pouring across the room, rich warm-against-cool color contrast, crisp editorial photography, clear open sky in the upper-left third.",
+      "composition": "interior_room",
+      "prompt": "Cinematic wide-angle photograph inside a sleek modern studio with a massive floor-to-ceiling window overlooking {vista}. In the lower-right foreground, a clean desk with a warm brass lamp, {accent}, and the back-view silhouette of a lone focused person wearing over-ear headphones. Dramatic directional light pouring across the room, rich warm-against-cool color contrast, crisp editorial photography, clear open sky in the upper-left third.",
       "text_zone": "upper_left",
       "texts": [
         "DEEP FOCUS",
@@ -34,7 +35,8 @@
     "electric_city_night": {
       "label": "High-contrast rainy neon night",
       "look": "neon_solitude",
-      "prompt": "Atmospheric cinematic photograph from a high-rise window overlooking a rain-drenched futuristic city at night: vivid electric cyan, magenta, and warm gold lights smearing across wet glass. In the lower foreground, a warm amber desk lamp and glowing laptop create a rich golden pool of light against the deep cobalt rainy skyline. Extreme warm-vs-cool contrast, sharp rain droplets, deep dark sky in the upper half.",
+      "composition": "interior_room",
+      "prompt": "Atmospheric cinematic photograph from a high-rise architectural window overlooking a rain-drenched futuristic city at night: vivid electric cyan, magenta, and warm gold lights smearing across wet glass. In the lower foreground, a warm amber brass lamp and matte-black analog synth create a rich golden pool of light against the deep cobalt rainy skyline. Extreme warm-vs-cool contrast, sharp rain droplets, deep dark sky in the upper half.",
       "text_zone": "top",
       "texts": [
         "LOCK IN",
@@ -47,6 +49,7 @@
     "monumental_minimal": {
       "label": "Monumental architecture, dramatic light shaft",
       "look": "monumental",
+      "composition": "monumental_scale",
       "prompt": "Epic IMAX-style wide cinematic shot of a colossal minimalist concrete sanctuary rising over {vista}. A dramatic shaft of golden sunlight cuts diagonally across the massive stone facade, creating razor-sharp light and shadow. One tiny human silhouette stands on a distant overlook terrace. Rich burnt-orange and deep slate-blue palette, vast clean sky across the upper half.",
       "text_zone": "top",
       "texts": [
@@ -59,7 +62,8 @@
     "cozy_retreat_desk": {
       "label": "Warm firelit retreat against icy storm",
       "look": "cozy_contrast",
-      "prompt": "Vivid photorealistic wide shot inside a warm timber cabin during a dramatic blue-hour storm. A bright glowing fireplace bathes a clean wooden desk, open laptop, and warm mug in rich fiery orange light. Through a huge panoramic window, snow or heavy rain falls over a vivid deep-blue mountain landscape. Extreme fiery-orange versus ice-blue contrast, clean open twilight sky in the upper third.",
+      "composition": "interior_room",
+      "prompt": "Vivid photorealistic wide shot inside a soaring vaulted timber-and-stone retreat during a dramatic blue-hour storm. A roaring stone fireplace bathes a clean oak table, stacked leather-bound books, and a glowing brass lamp in rich fiery orange light. Through massive arched windows, snow or heavy rain falls over a vivid deep-blue mountain landscape. Extreme fiery-orange versus ice-blue contrast, clean open twilight sky in the upper third.",
       "text_zone": "top",
       "texts": [
         "DEEP FOCUS",
@@ -71,6 +75,7 @@
     "desk_instrument_still_life": {
       "label": "Vibrant sunlit analog gear close-up",
       "look": "hardware_pop",
+      "composition": "closeup_or_transit",
       "prompt": "Vibrant editorial photograph of {object} on a warm walnut desk beside an open notebook, shot at a dynamic three-quarter angle. Bright golden morning sunbeams slice across the metallic knobs and keys against a richly colored cobalt-blue or deep terracotta studio wall. Crisp highlights, tactile detail, punchy color saturation, clean empty wall across the upper half.",
       "text_zone": "top",
       "texts": [
@@ -88,7 +93,8 @@
     "kinetic_journey_window": {
       "label": "Motion-blurred train or transit window at dusk",
       "look": "kinetic_transit",
-      "prompt": "Cinematic photograph from inside a sleek dimly lit train cabin gliding past {vista} at twilight. Vibrant golden and cyan exterior lights streak horizontally in smooth motion blur outside the huge window. On the small window table, an open laptop, headphones, and a warm coffee cup catch crisp reflections. Strong sense of forward momentum, open dark sky across the top third.",
+      "composition": "closeup_or_transit",
+      "prompt": "Cinematic photograph from inside a sleek dimly lit train cabin gliding past {vista} at twilight. Vibrant golden and cyan exterior lights streak horizontally in smooth motion blur outside the huge window. On the small window table, an open leather notebook, matte-black headphones, and a warm brass table lamp catch crisp reflections. Strong sense of forward momentum, open dark sky across the top third.",
       "text_zone": "top",
       "texts": [
         "STAY LOCKED",

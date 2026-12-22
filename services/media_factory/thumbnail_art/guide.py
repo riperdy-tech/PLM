@@ -87,18 +87,29 @@ def _look(guide: StyleGuide, style_id: str) -> str:
     return str(guide.styles[style_id].get("look") or style_id)
 
 
+def _composition(guide: StyleGuide, style_id: str) -> str:
+    """Broad camera-scale family (interior_room / monumental_scale / closeup_or_transit)
+    so A, B and C never collapse into three desk-by-window rooms."""
+    return str(guide.styles[style_id].get("composition") or _look(guide, style_id))
+
+
 def build_prompts(guide: StyleGuide, *, package_id: str, thumbnail_family: str | None,
                   visual_world: str) -> list[ArtPrompt]:
-    """Three prompts, one per art variant, each a different style."""
+    """Three prompts, one per art variant, each a different style and composition scale."""
     first = thumbnail_family if thumbnail_family in guide.styles else DEFAULT_STYLE
     others = sorted((s for s in guide.styles if s != first),
                     key=lambda s: hashlib.sha256(f"{package_id}|{s}".encode()).hexdigest())
     chosen = [first]
-    for style_id in others:  # a different look from every style already chosen
+    for style_id in others:  # pass 1: distinct composition family AND distinct look
+        if (len(chosen) < len(ART_VARIANTS)
+                and _composition(guide, style_id) not in {_composition(guide, c) for c in chosen}
+                and _look(guide, style_id) not in {_look(guide, c) for c in chosen}):
+            chosen.append(style_id)
+    for style_id in others:  # pass 2: distinct look fallback (custom guides)
         if len(chosen) < len(ART_VARIANTS) and _look(guide, style_id) not in {
                 _look(guide, c) for c in chosen}:
             chosen.append(style_id)
-    for style_id in others:  # a guide with too few looks still yields three styles
+    for style_id in others:  # pass 3: any remaining unused style
         if len(chosen) < len(ART_VARIANTS) and style_id not in chosen:
             chosen.append(style_id)
     world = guide.worlds.get(visual_world, guide.default_world)

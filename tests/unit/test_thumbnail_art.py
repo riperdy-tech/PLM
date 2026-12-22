@@ -84,6 +84,7 @@ def test_every_package_gets_three_different_looks_and_phrases() -> None:
                                     visual_world="architect_studio_night")
             assert prompts[0].style_id == family
             assert len({GUIDE.styles[p.style_id]["look"] for p in prompts}) == 3
+            assert len({GUIDE.styles[p.style_id]["composition"] for p in prompts}) == 3
             assert len({p.text.casefold() for p in prompts}) == 3
     vista = build_prompts(GUIDE, package_id="mpkg_1", thumbnail_family=DEFAULT_STYLE,
                           visual_world="snowy_cabin_desk")[0]
